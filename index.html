@@ -7,8 +7,13 @@
 <meta name="claude:search" content="منصة لتعلم القرآن الكريم وحفظه بصوت الشيخ محمود خليل الحصري منقّى من الضوضاء: مصحف مصوّر من 569 صفحة يمكن الضغط على أي آية فيه لسماعها، ونص تفاعلي يُسمِع نطق كل كلمة ويختبر نطقك بالمايك، وتفسير مبسّط لكل آية، وورد حفظ يومي بصفحة كل يوم مع مراجعة متباعدة. فيها أيضًا قسم لتعلم مخارج الحروف ونطقها، وأذكار الصباح والمساء وبعد الصلاة والنوم بعدّاد. تصميم بالأزرق الداكن والذهبي مثل زخارف المصحف.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri:wght@400;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Scheherazade+New:wght@400;700&family=Amiri:wght@400;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1b2563">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
 </head>
 <body>
 <header class="top">
@@ -20,6 +25,7 @@
     <a href="#letters" data-v="letters"><svg viewBox="0 0 24 24"><path d="M4 18h16M7 14c0-4 2-8 5-8s5 4 5 8M9 11h6"/></svg><span>الحروف</span></a>
     <a href="#adhkar" data-v="adhkar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg><span>الأذكار</span></a>
   </nav>
+  <button class="install" id="installBtn"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 19h16"/></svg><span>ثبّت التطبيق</span></button>
   <button class="icon-btn" id="openSettings" aria-label="الإعدادات"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
 </header>
 
@@ -33,8 +39,10 @@
 </main>
 
 <div class="player" id="player" hidden>
+  <button class="pbtn ghost" id="pPrev" aria-label="الآية اللي قبلها"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 5l-9 7 9 7z"/></svg></button>
   <button class="pbtn" id="pPlay" aria-label="إيقاف مؤقت / تشغيل"><svg viewBox="0 0 24 24" id="pIcon"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button>
   <div class="pinfo"><b id="pTitle">—</b><small id="pSub"></small></div>
+  <button class="pbtn ghost" id="pNext" aria-label="الآية اللي بعدها"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 5l9 7-9 7z"/></svg></button>
   <button class="pbtn ghost" id="pStop" aria-label="إيقاف"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
 </div>
 
@@ -53,8 +61,14 @@
     <label class="field">عدد صفحات الورد اليومي
       <select id="sDaily"><option value="1">صفحة واحدة</option><option value="2">صفحتان</option></select>
     </label>
-    <label class="field">حجم خط النص القرآني
-      <input type="range" id="sFont" min="22" max="44" step="2">
+    <label class="field">مستوى الصوت
+      <input type="range" id="sVol" min="0.3" max="1" step="0.05">
+    </label>
+    <label class="field">شكل خط القرآن
+      <select id="sQf"><option value="sch">واضح جدًا والتشكيل كبير (مُستحسن)</option><option value="ami">خط المصحف (أميري)</option></select>
+    </label>
+    <label class="field">حجم خط القرآن
+      <input type="range" id="sFont" min="30" max="72" step="2">
     </label>
     <p class="note">يُحفظ تقدمك على هذا الجهاز وهذا المتصفح فقط.</p>
     <div class="row gap"><button class="btn ghost danger" id="sReset">مسح كل التقدّم</button><button class="btn" data-close>تم</button></div>
@@ -70,6 +84,15 @@
 
 <div class="wbar" id="wbar" hidden></div>
 
+<div class="modal" id="instM" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="تثبيت التطبيق">
+    <div class="sheet-h"><h2>ثبّت منصة القرآن كتطبيق</h2><button class="icon-btn" data-close aria-label="إغلاق">✕</button></div>
+    <p>هيتعملك أيقونة على سطح المكتب أو الموبايل، تفتح بيها الموقع على طول في شباك لوحده.</p>
+    <ol class="steps" id="instHow"></ol>
+    <button class="btn" data-close>تمام</button>
+  </div>
+</div>
+
 <div class="modal" id="ayahM" hidden>
   <div class="sheet big" role="dialog" aria-modal="true" aria-label="تفسير الآية"></div>
 </div>
@@ -82,6 +105,7 @@
 <script src="data/words.js"></script>
 <script src="data/tafsir.js"></script>
 <script src="data/surah_info.js"></script>
+<script src="data/tafsir_eg.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

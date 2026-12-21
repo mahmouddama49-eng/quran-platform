@@ -22,7 +22,7 @@ const pageTitle = p => pageSurahs(p).map(s => 'سورة ' + surahName(s)).join('
 
 /* ---------- storage ---------- */
 const KEY = 'quran-platform-v1';
-const DEF = { rate: 1, dir: 'b', daily: 1, font: 36, mem: {}, rev: {}, log: {}, dk: {}, lastPage: 1, rep: 3, link: true, pos: null, view: 'home', hifzPage: null, hideMode: 'show', hifzView: 'txt', readMode: 'img', lastWird: null };
+const DEF = { rate: 1, dir: 'b', daily: 1, font: 36, mem: {}, rev: {}, log: {}, dk: {}, lastPage: 1, rep: 3, link: true, pos: null, view: 'home', hifzPage: null, hideMode: 'show', hifzView: 'txt', readMode: 'img', lastWird: null, vol: 0.85, tapMode: 'w', qf: 'sch' };
 let st;
 try { st = Object.assign({}, DEF, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { st = Object.assign({}, DEF); }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { } };
@@ -79,9 +79,9 @@ function markReviewed(p) {
 /* ---------- toast & confirm ---------- */
 let tt;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2600); }
-function ask(msg) {
+function ask(msg, yes = 'نعم', no = 'إلغاء') {
   return new Promise(res => {
-    const m = $('#confirm'); $('#cMsg').textContent = msg; m.hidden = false;
+    const m = $('#confirm'); $('#cMsg').textContent = msg; $('#cYes').textContent = yes; $('#cNo').textContent = no; m.hidden = false;
     const done = v => { m.hidden = true; $('#cYes').onclick = $('#cNo').onclick = null; res(v); };
     $('#cYes').onclick = () => done(true); $('#cNo').onclick = () => done(false);
   });
@@ -107,8 +107,8 @@ function playCur() {
   const g = it.basm ? 0 : it.g;
   const src = verseSrc(g, it.remote);
   let t0 = 0; it.t1 = null;
-  if (it.w) { const [a, b] = wordTime(g, it.w); t0 = Math.max(0, a - 40) / 1000; it.t1 = (b + 80) / 1000; }
-  const start = () => { try { au.currentTime = t0; } catch (e) { } au.playbackRate = pl.rate || st.rate; const p = au.play(); if (p) p.catch(() => { }); };
+  if (it.w) { const a = wordTime(g, it.w)[0], b = wordTime(g, it.w2 || it.w)[1]; t0 = Math.max(0, a - 10) / 1000; it.t1 = (b + 60) / 1000; }
+  const start = () => { try { au.currentTime = t0; } catch (e) { } au.playbackRate = pl.rate || st.rate; au.volume = 0; const p = au.play(); if (p) p.catch(() => { }); fadeTo(st.vol, 120); };
   if (curSrc !== src) { curSrc = src; au.src = src; au.addEventListener('loadedmetadata', start, { once: true }); au.load(); } else start();
   $('#pTitle').textContent = pl.title || 'الشيخ محمود خليل الحصري';
   $('#pSub').textContent = (it.basm ? 'البسملة' : `${surahName(V[g][0])} — آية ${ar(V[g][1])}`) + (it.w ? ` — كلمة ${ar(it.w)}` : '') + ((it.rep || pl.rep) > 1 ? ` — مرة ${ar(pl.c + 1)} من ${ar(it.rep || pl.rep)}` : '');
@@ -117,13 +117,16 @@ function playCur() {
   lastW = -1; pl.onStep && pl.onStep(it);
   tick();
 }
+let fadeT = 0;
+function fadeTo(v, ms) { clearInterval(fadeT); const from = au.volume, t0 = performance.now(); fadeT = setInterval(() => { const k = Math.min(1, (performance.now() - t0) / ms); try { au.volume = Math.max(0, Math.min(1, from + (v - from) * k)); } catch (e) { } if (k >= 1) clearInterval(fadeT); }, 16); }
 function tick() {
   cancelAnimationFrame(raf);
   const loop = () => {
     if (!pl.active) return;
     const it = pl.items[pl.i]; if (!it) return;
     const t = au.currentTime;
-    if (it.t1 != null && t >= it.t1 && !au.paused) { au.pause(); return advance(); }
+    if (it.t1 != null && t >= it.t1 - 0.07 && !it.fading && !au.paused) { it.fading = true; fadeTo(0, 60); }
+    if (it.t1 != null && t >= it.t1 && !au.paused) { au.pause(); it.fading = false; return advance(); }
     if (!it.w && !it.basm && pl.onWord && !au.paused) {
       const ms = t * 1000, arr = WT[it.g]; let w = -1;
       for (let k = 0; k < arr.length; k += 2) if (ms >= arr[k] - 40 && ms < arr[k + 1] + 40) { w = k / 2 + 1; break; }
@@ -156,6 +159,15 @@ function stop() {
 function setIcon(playing) { $('#pIcon').innerHTML = playing ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>' : '<path d="M7 4l13 8-13 8z"/>'; }
 $('#pPlay').onclick = () => { if (au.paused) { au.play().catch(() => { }); setIcon(true); tick(); } else { au.pause(); setIcon(false); } };
 $('#pStop').onclick = stop;
+function stepAyah(d) {
+  const it = pl.items[pl.i]; let g = it && it.g >= 0 ? it.g : (st.pos ? st.pos.g : 0);
+  g = Math.min(V.length - 1, Math.max(0, g + d));
+  const root = $('.view.on .qtext');
+  playQueue([{ g }], { title: 'تلاوة الآية', onStep: x => markVerse(root, x), onWord: root ? (gg, w) => markNow(root, gg, w) : null });
+  const m = $('#ayahM'); if (!m.hidden) openAyah(g);
+}
+$('#pNext').onclick = () => stepAyah(1);
+$('#pPrev').onclick = () => stepAyah(-1);
 
 const verseItems = (from, to, withBasm = true) => {
   const out = [];
@@ -264,7 +276,9 @@ function bindText(root) {
     if (w) {
       const g = +w.dataset.g, n = +w.dataset.w;
       if ((root.classList.contains('hint') || root.classList.contains('hide')) && !w.classList.contains('shown')) w.classList.add('shown');
-      playWord(g, n, root);
+      if (st.tapMode === 's') playSentence(g, n, root);
+      else if (st.tapMode === 'a') playQueue([{ g }], { title: 'تلاوة الآية', onStep: it => markVerse(root, it), onWord: (gg, ww) => markNow(root, gg, ww) });
+      else playWord(g, n, root);
     } else if (ae) {
       const g = +ae.dataset.g;
       playQueue(verseItems(g, g, false), { title: 'تلاوة الآية', onStep: it => markVerse(root, it), onWord: (g, w) => markNow(root, g, w) });
@@ -285,6 +299,47 @@ function markWord(root, it) {
   const el = root && root.querySelector(`.w[data-g="${it.g}"][data-w="${it.w}"]`); if (el) { el.classList.add('now'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
   drawHl(it.g);
 }
+
+/* الجملة = الكلام بين علامات الوقف داخل الآية */
+const WAQF = /[\u06D6-\u06DC]/;
+function sentenceRange(g, n) {
+  const ws = V[g][2].split(' '); let a = n, b = n;
+  while (a > 1 && !WAQF.test(ws[a - 2])) a--;
+  while (b < ws.length && !WAQF.test(ws[b - 1])) b++;
+  return [a, b];
+}
+function playSentence(g, n, root) {
+  const [a, b] = sentenceRange(g, n);
+  root.querySelectorAll('.w.now,.w.sen').forEach(e => e.classList.remove('now', 'sen'));
+  for (let k = a; k <= b; k++) { const el = root.querySelector(`.w[data-g="${g}"][data-w="${k}"]`); if (el) el.classList.add('sen'); }
+  playQueue([{ g, w: a, w2: b }], { title: 'الجملة — الحصري', onEnd: () => root.querySelectorAll('.w.sen').forEach(e => e.classList.remove('sen')) });
+}
+const tapBar = () => `<div class="seg tapm" role="group" aria-label="لما أدوس على الكلام">
+  <span class="lbl">لما أدوس:</span>${[['w', 'كلمة'], ['s', 'جملة'], ['a', 'آية']].map(([k, l]) => `<button class="chip ${st.tapMode === k ? 'on' : ''}" data-tap="${k}">${l}</button>`).join('')}</div>`;
+const bindTap = (root, rerender) => root.querySelectorAll('[data-tap]').forEach(b => b.onclick = () => { st.tapMode = b.dataset.tap; save(); rerender(); });
+
+/* ---------- صوت مصري بيقرا الشرح ---------- */
+let egVoice = null;
+function pickVoice() {
+  if (!('speechSynthesis' in window)) return;
+  const vs = speechSynthesis.getVoices();
+  egVoice = vs.find(v => /ar[-_]EG/i.test(v.lang) && /natural|online/i.test(v.name)) || vs.find(v => /ar[-_]EG/i.test(v.lang)) || vs.find(v => /^ar/i.test(v.lang) && /natural|online|google/i.test(v.name)) || vs.find(v => /^ar/i.test(v.lang)) || null;
+}
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+let speakingBtn = null;
+function sayEg(text, btn) {
+  if (!('speechSynthesis' in window)) return toast('المتصفح ده مش بيدعم القراية بالصوت');
+  if (speakingBtn === btn && speechSynthesis.speaking) { speechSynthesis.cancel(); btn.classList.remove('on'); speakingBtn = null; return; }
+  speechSynthesis.cancel(); if (pl.active) stop(); pickVoice();
+  if (!egVoice) { toast('جهازك مفيهوش صوت عربي. افتح الموقع من Microsoft Edge عشان تسمع صوت مصري.'); return; }
+  const parts = text.replace(/[«»()]/g, '').split(/(?<=[.؟!:،])\s+/).filter(Boolean);
+  if (speakingBtn) speakingBtn.classList.remove('on');
+  speakingBtn = btn; btn && btn.classList.add('on');
+  parts.forEach((p, i) => { const u = new SpeechSynthesisUtterance(p); u.voice = egVoice; u.lang = egVoice.lang; u.rate = 0.92; u.pitch = 1; if (i === parts.length - 1) u.onend = () => { btn && btn.classList.remove('on'); speakingBtn = null; }; speechSynthesis.speak(u); });
+  if (!/EG/i.test(egVoice.lang) && !st.egTip) { st.egTip = 1; save(); toast('ده صوت عربي عام. لصوت مصري طبيعي افتح الموقع من متصفح Microsoft Edge.'); }
+}
+const EG = window.TAFSIR_EG || {}, PEG = window.PAGE_EG || {};
+const egOf = g => EG[V[g][0] + ':' + V[g][1]];
 
 /* ---------- شريط الكلمة: اسمعها، ببطء، قولها انت ---------- */
 let wbCur = null;
@@ -333,19 +388,34 @@ function tafsirOf(g) {
   return { text: TF[k] || '', from: k };
 }
 function openAyah(g) {
-  const [s, n, t] = V[g]; const info = SI[s - 1]; const tf = tafsirOf(g);
+  const [s, n, t] = V[g]; const info = SI[s - 1]; const tf = tafsirOf(g); const eg = egOf(g);
+  const pgN = pageOf[g], pe = PEG[pgN];
   const m = $('#ayahM');
   m.querySelector('.sheet').innerHTML = `
     <div class="sheet-h"><h2>سورة ${surahName(s)} — آية ${ar(n)}</h2><button class="icon-btn" data-close aria-label="إغلاق">✕</button></div>
     <div class="qtext small" id="aText">${t.split(' ').map((w, k) => `<span class="w" data-g="${g}" data-w="${k + 1}"><span class="t">${w}</span></span>`).join(' ')} <span class="ae">${ar(n)}</span></div>
     <div class="row gap"><button class="btn" id="aPlay">🔊 اسمع الآية (الحصري)</button><button class="btn gold" id="aMic">🎤 سمّع الآية</button></div>
     <div id="aRes"></div>
-    <section class="tafs"><h3>معناها ببساطة</h3><p>${esc(tf.text)}</p>${tf.from !== g ? `<p class="note">التفسير ده بيشرح الآيات من ${ar(V[tf.from][1])} لحد ${ar(n)} مع بعض.</p>` : ''}<p class="note">المصدر: التفسير الميسّر (مجمع الملك فهد).</p></section>
-    <section class="tafs"><h3>السورة دي نزلت فين وإمتى؟</h3><p><b>${info[2]}</b></p><p>${esc(info[3])}</p></section>`;
-  m.hidden = false;
+    <section class="tafs eg">
+      <div class="row gap" style="justify-content:space-between"><h3>معناها بالمصري</h3>${eg ? '<button class="btn ghost say" id="aSay">🔊 اسمع الشرح</button>' : ''}</div>
+      ${eg ? `<p class="egt">${esc(eg)}</p>` : `<p>${esc(tf.text)}</p><p class="note">الشرح بالمصري متاح دلوقتي للفاتحة وجزء عمّ. هنا التفسير الميسّر بالفصحى.</p>`}
+      ${eg && pe ? `<p class="goal">🎯 ${esc(pe[1])}</p>` : ''}
+    </section>
+    ${eg ? `<details class="tafs"><summary>التفسير بالفصحى (التفسير الميسّر)</summary><p>${esc(tf.text)}</p>${tf.from !== g ? `<p class="note">التفسير ده بيشرح الآيات من ${ar(V[tf.from][1])} لحد ${ar(n)} مع بعض.</p>` : ''}</details>` : (tf.from !== g ? `<p class="note">التفسير ده بيشرح الآيات من ${ar(V[tf.from][1])} لحد ${ar(n)} مع بعض.</p>` : '')}
+    <section class="tafs"><h3>السورة دي نزلت فين وإمتى؟</h3><p><b>${info[2]}</b></p><p>${esc(info[3])}</p></section>
+    <div class="row gap navx">
+      <button class="btn ghost" id="aPrev" ${g === 0 ? 'disabled' : ''}>→ الآية اللي قبلها</button>
+      <button class="btn ghost" id="aPage">📖 تفسير الصفحة كلها</button>
+      <button class="btn" id="aNext" ${g === V.length - 1 ? 'disabled' : ''}>الآية اللي بعدها ←</button>
+    </div>`;
+  m.hidden = false; m.querySelector('.sheet').scrollTop = 0;
   const box = $('#aText');
-  box.addEventListener('click', e => { const w = e.target.closest('.w'); if (w) playWord(g, +w.dataset.w, box); });
+  box.addEventListener('click', e => { const w = e.target.closest('.w'); if (!w) return; if (st.tapMode === 's') playSentence(g, +w.dataset.w, box); else playWord(g, +w.dataset.w, box); });
   $('#aPlay').onclick = () => playQueue([{ g }], { title: 'تلاوة الآية', onWord: (gg, w) => markNow(box, gg, w), onEnd: () => box.querySelectorAll('.now').forEach(x => x.classList.remove('now')) });
+  const sy = $('#aSay'); if (sy) sy.onclick = () => sayEg(eg, sy);
+  $('#aPrev').onclick = () => { speechSynthesis && speechSynthesis.cancel(); openAyah(g - 1); };
+  $('#aNext').onclick = () => { speechSynthesis && speechSynthesis.cancel(); openAyah(g + 1); };
+  $('#aPage').onclick = () => openPage(pgN);
   $('#aMic').onclick = async () => {
     if (pl.active) stop();
     const out = $('#aRes'); out.innerHTML = '<p class="listening">🎤 بسمعك… اقرا الآية من حفظك</p>';
@@ -355,12 +425,29 @@ function openAyah(g) {
     out.innerHTML = `<p class="res ${r.n === tot ? 'ok' : r.n >= tot * 0.7 ? 'near' : 'bad'}">${r.n === tot ? '✓ ممتاز! قريتها كاملة صح' : `قريت ${ar(r.n)} كلمة صح من ${ar(tot)}`}</p><p class="note">الكلمات اللي باللون الأحمر فاتتك أو ما اتسمعتش كويس. دوس عليها تسمعها.</p>`;
   };
 }
-document.addEventListener('click', e => { const m = e.target.closest('.modal'); if (m && m.id === 'ayahM' && (e.target === m || e.target.closest('[data-close]'))) { m.hidden = true; } });
+/* تفسير الصفحة كلها */
+function openPage(p) {
+  const [a, b] = P[p - 1]; const pe = PEG[p];
+  const m = $('#ayahM');
+  let list = '';
+  for (let i = a; i <= b; i++) { const eg = egOf(i); const tf = tafsirOf(i); list += `<li><button class="lnk" data-g="${i}"><b>${surahName(V[i][0])} ${ar(V[i][1])}</b></button> ${esc(eg || (tf.from === i ? tf.text : '(تفسيرها مع اللي قبلها)'))}</li>`; }
+  m.querySelector('.sheet').innerHTML = `
+    <div class="sheet-h"><h2>تفسير صفحة ${ar(p)} — ${pageTitle(p)}</h2><button class="icon-btn" data-close aria-label="إغلاق">✕</button></div>
+    ${pe ? `<section class="tafs eg"><div class="row gap" style="justify-content:space-between"><h3>الصفحة دي بتقول إيه؟</h3><button class="btn ghost say" id="pSay">🔊 اسمع الشرح</button></div><p class="egt">${esc(pe[0])}</p><p class="goal">🎯 ${esc(pe[1])}</p></section>`
+      : `<p class="note">ملخص الصفحة بالمصري متاح دلوقتي للفاتحة وجزء عمّ. تحت التفسير الميسّر لكل آية في الصفحة.</p>`}
+    <section class="tafs"><h3>آية آية</h3><ol class="plist">${list}</ol></section>
+    <div class="row gap navx"><button class="btn ghost" id="ppPrev" ${p === 1 ? 'disabled' : ''}>→ الصفحة اللي قبلها</button><button class="btn" id="ppNext" ${p === NP ? 'disabled' : ''}>الصفحة اللي بعدها ←</button></div>`;
+  m.hidden = false; m.querySelector('.sheet').scrollTop = 0;
+  const ps = $('#pSay'); if (ps) ps.onclick = () => sayEg(pe[0] + ' ' + pe[1], ps);
+  m.querySelectorAll('.lnk').forEach(x => x.onclick = () => openAyah(+x.dataset.g));
+  $('#ppPrev').onclick = () => openPage(p - 1); $('#ppNext').onclick = () => openPage(p + 1);
+}
+document.addEventListener('click', e => { const m = e.target.closest('.modal'); if (m && m.id === 'ayahM' && (e.target === m || e.target.closest('[data-close]'))) { m.hidden = true; if ('speechSynthesis' in window) speechSynthesis.cancel(); } });
 
 /* ---------- Mushaf image with ayah overlay ---------- */
 const IMG_W = 910, IMG_H = 1287, L0 = 148, LH = 68.65, XL = 118 / IMG_W, XR = 792 / IMG_W, MW = 0.026;
 let curImgPage = 0;
-function imgHTML(p) { return `<div class="mimg" data-p="${p}"><img src="mushaf/${p3(p)}.webp" alt="صفحة ${ar(p)} من المصحف" draggable="false"></div>`; }
+function imgHTML(p) { return `<div class="mimg${p <= 2 ? ' color' : ''}" data-p="${p}"><img src="mushaf/${p3(p)}.webp" alt="صفحة ${ar(p)} من المصحف" draggable="false"></div>`; }
 function segs(p, k) { // k: index of ayah within page
   const m = MK[p - 1]; if (!m || !m.length) return [];
   const prev = k > 0 ? m[k - 1] : [0, XR + MW];
@@ -501,7 +588,8 @@ function renderMushaf() {
           </div>
           <p class="note" style="margin-top:10px">${readMode === 'img' ? 'اضغط على أي آية في الصفحة لتسمعها وتظهر مظلّلة.' : 'اضغط على أي كلمة لتسمع نطقها، وعلى رقم الآية لتسمع الآية كاملة.'}</p>
         </div>
-        ${readMode === 'img' ? '<button class="btn ghost" id="rTaf">تفسير الآية</button>' : ''}
+        <button class="btn gold" id="rPage">📖 تفسير الصفحة كلها بالمصري</button>
+        ${readMode === 'img' ? '<button class="btn ghost" id="rTaf">تفسير الآية</button>' : tapBar()}
         <div class="tip">للتعلّم: اختر «نص تفاعلي» ودوس على أي كلمة: هتسمعها بصوت الحصري، وتقدر تقولها بالمايك وتعرف نطقك صح ولا غلط. وتحت كل آية زرار «تفسير».</div>
         <button class="btn ghost" id="rHifz">احفظ هذه الصفحة</button>
       </div>
@@ -515,6 +603,8 @@ function renderMushaf() {
   $('#rPlay').onclick = () => playQueue(verseItems(a, b), { title: 'تلاوة الصفحة ' + ar(p), onStep: it => { if (it.g >= 0) { curAyah = it.g; updAyahBtn(); } tx ? markVerse(tx, it) : drawHl(it.g); }, onWord: tx ? (g, w) => markNow(tx, g, w) : null, onEnd: () => toast('انتهت الصفحة') });
   let curAyah = a; const updAyahBtn = () => { const bt = $('#rTaf'); if (bt) bt.textContent = `تفسير آية ${ar(V[curAyah][1])} (${surahName(V[curAyah][0])})`; };
   const rt = $('#rTaf'); if (rt) { updAyahBtn(); rt.onclick = () => openAyah(curAyah); }
+  $('#rPage').onclick = () => openPage(p);
+  bindTap(root, renderMushaf);
   $('#rWords').onclick = () => {
     if (readMode === 'img') { readMode = st.readMode = 'txt'; save(); renderMushaf(); $('#rWords').click(); return; }
     playQueue(wordItems(a, b), { title: 'كلمة بكلمة — صفحة ' + ar(p), onStep: it => markWord($('#rText'), it) });
@@ -574,6 +664,8 @@ function renderHifz() {
             : '<button class="btn gold big" id="hDone">✓ حفظتها</button>'}
           <button class="btn big" id="hNextP">التالي ←</button>
         </div>
+        <button class="btn gold" id="hPage">📖 تفسير الصفحة كلها بالمصري</button>
+        ${hifzView === 'txt' ? tapBar() : ''}
         <div class="card">
           <h3>التكرار مع الشيخ الحصري</h3>
           <label class="field">كرّر كل آية
@@ -602,7 +694,17 @@ function renderHifz() {
   </div>`;
   const root = $('#v-hifz');
   const goPage = v => { hifzPage = v; hifzMode = st.mem[v] ? 'r' : 'n'; stop(); renderHifz(); window.scrollTo(0, 0); };
-  bindPageBar(root, 'h', () => hifzPage, goPage);
+  // لو رايح لصفحة بعد صفحة لسه ما اتحفظتش: نبّهه
+  const tryForward = async v => {
+    const q = sequence(), iv = q.indexOf(v);
+    const pending = q.slice(0, Math.max(0, iv)).find(x => !st.mem[x]);
+    if (pending && pending !== v && !st.mem[v]) {
+      const back = await ask(`لازم تحفظ صفحة ${ar(pending)} الأول (${pageTitle(pending)})، لأنك لسه ما سجّلتهاش محفوظة. الحفظ بالترتيب بيثبّت أكتر.`, 'ارجع احفظها', 'كمّل برضه');
+      return goPage(back ? pending : v);
+    }
+    goPage(v);
+  };
+  bindPageBar(root, 'h', () => hifzPage, v => v > hifzPage || (st.dir === 'b' && sequence().indexOf(v) > sequence().indexOf(hifzPage)) ? tryForward(v) : goPage(v));
   root.querySelectorAll('[data-hv]').forEach(x => x.onclick = () => { hifzView = x.dataset.hv; stop(); renderHifz(); });
   root.querySelectorAll('[data-hm]').forEach(x => x.onclick = () => { hideMode = x.dataset.hm; if (hifzView === 'img') hifzView = 'txt'; stop(); renderHifz(); });
   root.querySelectorAll('[data-rep]').forEach(x => x.onclick = () => { st.rep = +x.dataset.rep; save(); renderHifz(); });
@@ -630,7 +732,9 @@ function renderHifz() {
   const d = $('#hDone'); if (d) d.onclick = () => { markMemorized(p); stop(); toast('ما شاء الله! اتسجّلت صفحة ' + ar(p) + ' محفوظة'); renderHifz(); };
   const u = $('#hUndo'); if (u) u.onclick = async () => { if (await ask(`تشيل صفحة ${ar(p)} من المحفوظ؟ هترجع تظهر لك في ورد الحفظ.`)) { unmarkMemorized(p); stop(); hifzMode = 'n'; toast('اتشالت. خد وقتك وكررها تاني 💪'); renderHifz(); } };
   const r = $('#hRev'); if (r) r.onclick = () => { markReviewed(p); stop(); toast('أحسنت، المراجعة الجاية بعد ' + ar(INTERVALS[st.rev[p].s]) + ' يوم'); const n = dueReviews()[0]; if (n) goPage(n); else renderHifz(); };
-  $('#hNextP').onclick = () => goPage(nextInSeq(p));
+  $('#hNextP').onclick = () => tryForward(nextInSeq(p));
+  $('#hPage').onclick = () => openPage(p);
+  bindTap(root, renderHifz);
   if (posHere !== null && tx && scrolledFor !== p) { scrolledFor = p; const el = tx.querySelector('.v.last'); if (el) setTimeout(() => el.scrollIntoView({ block: 'center' }), 50); }
 }
 
@@ -813,9 +917,10 @@ function renderAdhkar() {
 }
 
 /* ---------- settings ---------- */
-function applyFont() { document.documentElement.style.setProperty('--qfont', st.font + 'px'); }
+function applyFont() { const r = document.documentElement; r.style.setProperty('--qfont', st.font + 'px'); r.dataset.qf = st.qf; }
+if (!st.fontV2) { st.font = Math.max(st.font, 46); st.fontV2 = 1; save(); }
 $('#openSettings').onclick = () => {
-  $('#sRate').value = String(st.rate); $('#sDir').value = st.dir; $('#sDaily').value = String(st.daily); $('#sFont').value = st.font;
+  $('#sRate').value = String(st.rate); $('#sDir').value = st.dir; $('#sDaily').value = String(st.daily); $('#sFont').value = st.font; $('#sVol').value = st.vol; $('#sQf').value = st.qf;
   $('#settings').hidden = false;
 };
 $('#settings').addEventListener('click', e => { if (e.target.id === 'settings' || e.target.closest('[data-close]')) { $('#settings').hidden = true; route(); } });
@@ -823,6 +928,8 @@ $('#sRate').onchange = e => { st.rate = +e.target.value; save(); };
 $('#sDir').onchange = e => { st.dir = e.target.value; hifzPage = null; save(); };
 $('#sDaily').onchange = e => { st.daily = +e.target.value; hifzPage = null; save(); };
 $('#sFont').oninput = e => { st.font = +e.target.value; applyFont(); save(); };
+$('#sVol').oninput = e => { st.vol = +e.target.value; try { au.volume = st.vol; } catch (x) { } save(); };
+$('#sQf').onchange = e => { st.qf = e.target.value; applyFont(); save(); };
 $('#sReset').onclick = async () => {
   $('#settings').hidden = true;
   if (await ask('سيُمسح كل تقدّم الحفظ والمراجعات والأذكار على هذا الجهاز. هل أنت متأكد؟')) { const keep = { rate: st.rate, font: st.font }; st = Object.assign({}, DEF, keep); save(); hifzPage = null; route(); toast('تم مسح التقدّم'); }
@@ -839,6 +946,23 @@ document.addEventListener('touchend', e => {
   if (v === 'mushaf') { readPage = Math.min(NP, Math.max(1, readPage + d)); stop(); renderMushaf(); }
   else if (v === 'hifz') { hifzPage = Math.min(NP, Math.max(1, hifzPage + d)); hifzMode = st.mem[hifzPage] ? 'r' : 'n'; stop(); renderHifz(); }
 }, { passive: true });
+
+/* ---------- تثبيت التطبيق (أيقونة على سطح المكتب / الموبايل) ---------- */
+let deferredPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; });
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+if (standalone()) $('#installBtn').hidden = true;
+addEventListener('appinstalled', () => { $('#installBtn').hidden = true; toast('اتثبّت! هتلاقي أيقونة «منصة القرآن» على سطح المكتب أو الموبايل'); });
+$('#installBtn').onclick = async () => {
+  if (deferredPrompt) { deferredPrompt.prompt(); const r = await deferredPrompt.userChoice; deferredPrompt = null; if (r.outcome === 'accepted') $('#installBtn').hidden = true; return; }
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  $('#instHow').innerHTML = ios
+    ? '<li>دوس على زرار المشاركة <b>⬆️</b> تحت في Safari.</li><li>اختار <b>«إضافة إلى الشاشة الرئيسية»</b>.</li><li>دوس <b>إضافة</b>، وهتلاقي الأيقونة على الموبايل.</li>'
+    : '<li>في Chrome: دوس على علامة التثبيت <b>⊕</b> في آخر خانة الرابط فوق، أو من القائمة <b>⋮</b> اختار <b>«حفظ ومشاركة» ← «تثبيت الصفحة كتطبيق»</b>.</li><li>في Edge: من القائمة <b>…</b> اختار <b>«التطبيقات» ← «تثبيت هذا الموقع كتطبيق»</b>.</li><li>على الموبايل: من القائمة <b>⋮</b> اختار <b>«إضافة إلى الشاشة الرئيسية»</b> أو <b>«تثبيت التطبيق»</b>.</li>';
+  $('#instM').hidden = false;
+};
+$('#instM').addEventListener('click', e => { if (e.target.id === 'instM' || e.target.closest('[data-close]')) $('#instM').hidden = true; });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 
 applyFont();
 if (!location.hash && st.view && st.view !== 'home') history.replaceState(null, '', '#' + st.view);
