@@ -1,7 +1,7 @@
 // خدمة بسيطة عشان الموقع يتثبّت كتطبيق، وبتحفظ الملفات اللي اتفتحت عشان تفتح أسرع.
 // الصفحة والكود: من النت الأول (عشان التحديثات توصل)، ولو مفيش نت من المحفوظ.
 // الصور والأصوات: من المحفوظ الأول.
-const C = 'quran-v3';
+const C = 'quran-v4';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

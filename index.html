@@ -23,6 +23,8 @@
     <a href="#hifz" data-v="hifz"><svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.6 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg><span>ورد الحفظ</span></a>
     <a href="#mushaf" data-v="mushaf"><svg viewBox="0 0 24 24"><path d="M12 6c-2-1.6-5-2-8-1.5v14c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5v-14C17 4 14 4.4 12 6zm0 0v14"/></svg><span>المصحف</span></a>
     <a href="#letters" data-v="letters"><svg viewBox="0 0 24 24"><path d="M4 18h16M7 14c0-4 2-8 5-8s5 4 5 8M9 11h6"/></svg><span>الحروف</span></a>
+    <a href="#wudu" data-v="wudu"><svg viewBox="0 0 24 24"><path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z"/></svg><span>الوضوء</span></a>
+    <a href="#ask" data-v="ask"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M10 9a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5M12 14.5v.01"/></svg><span>اسأل</span></a>
     <a href="#adhkar" data-v="adhkar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg><span>الأذكار</span></a>
   </nav>
   <button class="install" id="installBtn"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 19h16"/></svg><span>ثبّت التطبيق</span></button>
@@ -35,6 +37,8 @@
   <section id="v-mushaf" class="view"></section>
   <section id="v-letters" class="view"></section>
   <section id="v-adhkar" class="view"></section>
+  <section id="v-wudu" class="view"></section>
+  <section id="v-ask" class="view"></section>
   <noscript><p class="wrap">هذه المنصة تحتاج تفعيل JavaScript.</p></noscript>
 </main>
 
@@ -93,6 +97,10 @@
   </div>
 </div>
 
+<div class="modal" id="mirM" hidden>
+  <div class="sheet big" role="dialog" aria-modal="true" aria-label="مرآة النطق"></div>
+</div>
+
 <div class="modal" id="ayahM" hidden>
   <div class="sheet big" role="dialog" aria-modal="true" aria-label="تفسير الآية"></div>
 </div>
@@ -106,6 +114,10 @@
 <script src="data/tafsir.js"></script>
 <script src="data/surah_info.js"></script>
 <script src="data/tafsir_eg.js"></script>
+<script src="data/topics.js"></script>
+<script src="js/mouth.js"></script>
 <script src="js/app.js"></script>
+<script src="js/wudu.js"></script>
+<script src="js/ask.js"></script>
 </body>
 </html>
