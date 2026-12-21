@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>منصة القرآن — تعلّم وحفظ</title>
-<meta name="claude:search" content="منصة لتعلم القرآن الكريم وحفظه: مصحف مصوّر من 569 صفحة يمكن الضغط على أي آية فيه لسماعها، ونص تفاعلي يُسمِع نطق كل كلمة، وورد حفظ يومي بصفحة كل يوم مع مراجعة متباعدة. فيها أيضًا قسم لتعلم مخارج الحروف ونطقها، وأذكار الصباح والمساء وبعد الصلاة والنوم بعدّاد. تصميم بالأزرق الداكن والذهبي مثل زخارف المصحف.">
+<meta name="claude:search" content="منصة لتعلم القرآن الكريم وحفظه بصوت الشيخ محمود خليل الحصري منقّى من الضوضاء: مصحف مصوّر من 569 صفحة يمكن الضغط على أي آية فيه لسماعها، ونص تفاعلي يُسمِع نطق كل كلمة ويختبر نطقك بالمايك، وتفسير مبسّط لكل آية، وورد حفظ يومي بصفحة كل يوم مع مراجعة متباعدة. فيها أيضًا قسم لتعلم مخارج الحروف ونطقها، وأذكار الصباح والمساء وبعد الصلاة والنوم بعدّاد. تصميم بالأزرق الداكن والذهبي مثل زخارف المصحف.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri:wght@400;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
@@ -43,9 +43,7 @@
 <div class="modal" id="settings" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="setT">
     <div class="sheet-h"><h2 id="setT">الإعدادات</h2><button class="icon-btn" data-close aria-label="إغلاق">✕</button></div>
-    <label class="field">القارئ (لصوت الآيات)
-      <select id="sReciter"></select>
-    </label>
+    <p class="field">القارئ: <b>الشيخ محمود خليل الحصري</b> — صوت منقّى من الضوضاء</p>
     <label class="field">سرعة الصوت
       <select id="sRate"><option value="0.75">بطيء ٠٫٧٥</option><option value="0.9">هادئ ٠٫٩</option><option value="1">عادي</option><option value="1.15">أسرع ١٫١٥</option></select>
     </label>
@@ -70,11 +68,20 @@
   </div>
 </div>
 
+<div class="wbar" id="wbar" hidden></div>
+
+<div class="modal" id="ayahM" hidden>
+  <div class="sheet big" role="dialog" aria-modal="true" aria-label="تفسير الآية"></div>
+</div>
+
 <audio id="au" preload="auto"></audio>
 
 <script src="data/quran.js"></script>
 <script src="data/pages.js"></script>
 <script src="data/adhkar.js"></script>
+<script src="data/words.js"></script>
+<script src="data/tafsir.js"></script>
+<script src="data/surah_info.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

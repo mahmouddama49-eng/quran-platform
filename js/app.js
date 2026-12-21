@@ -22,7 +22,7 @@ const pageTitle = p => pageSurahs(p).map(s => 'سورة ' + surahName(s)).join('
 
 /* ---------- storage ---------- */
 const KEY = 'quran-platform-v1';
-const DEF = { reciter: 'Husary_Muallim_128kbps', rate: 1, dir: 'b', daily: 1, font: 36, mem: {}, rev: {}, log: {}, dk: {}, lastPage: 1, rep: 3, link: true };
+const DEF = { rate: 1, dir: 'b', daily: 1, font: 36, mem: {}, rev: {}, log: {}, dk: {}, lastPage: 1, rep: 3, link: true, pos: null, view: 'home', hifzPage: null, hideMode: 'show', hifzView: 'txt', readMode: 'img', lastWird: null };
 let st;
 try { st = Object.assign({}, DEF, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { st = Object.assign({}, DEF); }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { } };
@@ -59,8 +59,18 @@ function streak() {
 }
 function markMemorized(p) {
   st.mem[p] = today(); st.rev[p] = { s: 0, due: addDays(today(), INTERVALS[0]) };
+  st.lastWird = { p, d: today() };
   logAdd('m', p); save();
 }
+function unmarkMemorized(p) {
+  delete st.mem[p]; delete st.rev[p];
+  const t = today(); if (st.log[t]) { st.log[t] = st.log[t].filter(x => !(x[0] === 'm' && x[1] === p)); if (!st.log[t].length) delete st.log[t]; }
+  if (st.lastWird && st.lastWird.p === p) { const ks = Object.keys(st.mem).map(Number).sort((a, b) => st.mem[b].localeCompare(st.mem[a])); st.lastWird = ks.length ? { p: ks[0], d: st.mem[ks[0]] } : null; }
+  save();
+}
+const nextInSeq = p => { const q = sequence(); const i = q.indexOf(p); return q[i + 1] || q.find(x => !st.mem[x]) || p; };
+const fmtDay = k => k === today() ? 'النهارده' : k === addDays(today(), -1) ? 'امبارح' : toDate(k).toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' });
+const posText = () => { if (!st.pos) return ''; const [s, a] = V[st.pos.g]; return `سورة ${surahName(s)} — آية ${ar(a)} (صفحة ${ar(pageOf[st.pos.g])})`; };
 function markReviewed(p) {
   const r = st.rev[p] || { s: 0 }; const s = Math.min(r.s + 1, INTERVALS.length - 1);
   st.rev[p] = { s, due: addDays(today(), INTERVALS[s]) }; logAdd('r', p); save();
@@ -77,86 +87,158 @@ function ask(msg) {
   });
 }
 
-/* ---------- audio ---------- */
-const RECITERS = [
-  ['Husary_Muallim_128kbps', 'محمود خليل الحصري — المصحف المعلِّم (للتعليم)'],
-  ['Husary_128kbps', 'محمود خليل الحصري — مرتّل'],
-  ['Alafasy_128kbps', 'مشاري راشد العفاسي'],
-  ['Minshawy_Murattal_128kbps', 'محمد صديق المنشاوي — مرتّل'],
-  ['Abdul_Basit_Murattal_192kbps', 'عبد الباسط عبد الصمد — مرتّل']
-];
+/* ---------- audio: الحصري فقط، صوت منقّى ---------- */
+const WT = window.WORD_TIMES, TF = window.TAFSIR, SI = window.SURAH_INFO;
 const au = $('#au');
-const verseUrl = (s, a) => `https://everyayah.com/data/${st.reciter}/${p3(s)}${p3(a)}.mp3`;
-const wordUrl = (s, a, w) => `https://audio.qurancdn.com/wbw/${p3(s)}_${p3(a)}_${p3(w)}.mp3`;
-const pl = { items: [], i: 0, c: 0, rep: 1, title: '', onStep: null, onEnd: null, active: false };
+const CAN_OPUS = !!au.canPlayType('audio/webm; codecs="opus"');
+let remote = !CAN_OPUS;
+const verseSrc = (g, rem) => { const [s, a] = V[g]; const k = p3(s) + p3(a); return remote || rem ? `https://everyayah.com/data/Husary_128kbps/${k}.mp3` : `audio/${k}.webm`; };
+const wordTime = (g, w) => [WT[g][(w - 1) * 2], WT[g][(w - 1) * 2 + 1]];
+const pl = { items: [], i: 0, c: 0, rep: 1, title: '', onStep: null, onEnd: null, onWord: null, active: false, rate: null };
+let curSrc = '', raf = 0, lastW = -1;
 
-function playQueue(items, { rep = 1, title = '', onStep = null, onEnd = null } = {}) {
-  Object.assign(pl, { items, i: 0, c: 0, rep, title, onStep, onEnd, active: true });
+function playQueue(items, o = {}) {
+  cancelAnimationFrame(raf);
+  Object.assign(pl, { items, i: 0, c: 0, rep: o.rep || 1, title: o.title || '', onStep: o.onStep || null, onEnd: o.onEnd || null, onWord: o.onWord || null, active: true, rate: o.rate || null });
   $('#player').hidden = false; playCur();
 }
 function playCur() {
   const it = pl.items[pl.i]; if (!it) return finish();
-  au.src = it.w ? wordUrl(it.s, it.a, it.w) : verseUrl(it.s, it.a);
-  au.playbackRate = it.w ? Math.min(st.rate, 1) : st.rate;
-  const p = au.play(); if (p) p.catch(() => { });
-  $('#pTitle').textContent = pl.title || 'تلاوة';
-  $('#pSub').textContent = (it.basm ? 'البسملة' : `${surahName(it.s)} — آية ${ar(it.a)}`) + (it.w ? ` — كلمة ${ar(it.w)}` : '') + (pl.rep > 1 ? ` — تكرار ${ar(pl.c + 1)} من ${ar(pl.rep)}` : '');
+  const g = it.basm ? 0 : it.g;
+  const src = verseSrc(g, it.remote);
+  let t0 = 0; it.t1 = null;
+  if (it.w) { const [a, b] = wordTime(g, it.w); t0 = Math.max(0, a - 40) / 1000; it.t1 = (b + 80) / 1000; }
+  const start = () => { try { au.currentTime = t0; } catch (e) { } au.playbackRate = pl.rate || st.rate; const p = au.play(); if (p) p.catch(() => { }); };
+  if (curSrc !== src) { curSrc = src; au.src = src; au.addEventListener('loadedmetadata', start, { once: true }); au.load(); } else start();
+  $('#pTitle').textContent = pl.title || 'الشيخ محمود خليل الحصري';
+  $('#pSub').textContent = (it.basm ? 'البسملة' : `${surahName(V[g][0])} — آية ${ar(V[g][1])}`) + (it.w ? ` — كلمة ${ar(it.w)}` : '') + ((it.rep || pl.rep) > 1 ? ` — مرة ${ar(pl.c + 1)} من ${ar(it.rep || pl.rep)}` : '');
   setIcon(true);
-  pl.onStep && pl.onStep(it);
+  if (!it.basm && it.g >= 0 && !pl.noSave) { st.pos = { g: it.g, t: Date.now() }; save(); }
+  lastW = -1; pl.onStep && pl.onStep(it);
+  tick();
 }
-au.addEventListener('ended', () => {
-  if (!pl.active) return;
-  const it = pl.items[pl.i];
+function tick() {
+  cancelAnimationFrame(raf);
+  const loop = () => {
+    if (!pl.active) return;
+    const it = pl.items[pl.i]; if (!it) return;
+    const t = au.currentTime;
+    if (it.t1 != null && t >= it.t1 && !au.paused) { au.pause(); return advance(); }
+    if (!it.w && !it.basm && pl.onWord && !au.paused) {
+      const ms = t * 1000, arr = WT[it.g]; let w = -1;
+      for (let k = 0; k < arr.length; k += 2) if (ms >= arr[k] - 40 && ms < arr[k + 1] + 40) { w = k / 2 + 1; break; }
+      if (w > 0 && w !== lastW) { lastW = w; pl.onWord(it.g, w); }
+    }
+    raf = requestAnimationFrame(loop);
+  };
+  raf = requestAnimationFrame(loop);
+}
+function advance() {
+  const it = pl.items[pl.i]; if (!it) return;
   pl.c++;
   if (pl.c < (it.rep || pl.rep)) return playCur();
   pl.c = 0; pl.i++; playCur();
-});
-let errCount = 0;
+}
+au.addEventListener('ended', () => { if (pl.active) advance(); });
 au.addEventListener('error', () => {
-  if (!pl.active || !au.src) return;
-  const it = pl.items[pl.i];
-  if (it && !it.w && st.reciter !== 'Alafasy_128kbps' && errCount === 0) {
-    errCount++; st.reciter = 'Alafasy_128kbps'; save(); toast('تعذّر صوت هذا القارئ، تم التحويل إلى العفاسي'); return playCur();
-  }
+  if (!pl.active || !curSrc) return;
+  const it = pl.items[pl.i]; if (it && !it.remote && !remote) { it.remote = true; curSrc = ''; return playCur(); } // احتياطي: نفس صوت الحصري من everyayah
   toast('تعذّر تحميل الصوت — تأكد من اتصالك بالإنترنت');
   stop();
 });
-au.addEventListener('playing', () => { errCount = 0; });
 function finish() { const cb = pl.onEnd; stop(); cb && cb(); }
 function stop() {
-  pl.active = false; au.pause(); au.removeAttribute('src'); au.load(); $('#player').hidden = true;
+  cancelAnimationFrame(raf);
+  pl.active = false; au.pause(); au.removeAttribute('src'); curSrc = ''; au.load(); $('#player').hidden = true;
   $$('.on.v,.w.now').forEach(e => e.classList.remove('on', 'now')); $$('.mimg .hl:not(.hid)').forEach(e => e.remove());
-  pl.onStep = null;
+  pl.onStep = pl.onWord = null;
 }
 function setIcon(playing) { $('#pIcon').innerHTML = playing ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>' : '<path d="M7 4l13 8-13 8z"/>'; }
-$('#pPlay').onclick = () => { if (au.paused) { au.play().catch(() => { }); setIcon(true); } else { au.pause(); setIcon(false); } };
+$('#pPlay').onclick = () => { if (au.paused) { au.play().catch(() => { }); setIcon(true); tick(); } else { au.pause(); setIcon(false); } };
 $('#pStop').onclick = stop;
 
 const verseItems = (from, to, withBasm = true) => {
   const out = [];
   for (let i = from; i <= to; i++) {
     const [s, a] = V[i];
-    if (withBasm && a === 1 && s !== 1 && s !== 9) out.push({ s: 1, a: 1, basm: true, rep: 1, g: -1 });
-    out.push({ s, a, g: i });
+    if (withBasm && a === 1 && s !== 1 && s !== 9) out.push({ basm: true, rep: 1, g: -1 });
+    out.push({ g: i });
   }
   return out;
 };
 const wordItems = (from, to) => {
   const out = [];
-  for (let i = from; i <= to; i++) { const [s, a, t] = V[i]; t.split(' ').forEach((_, k) => out.push({ s, a, w: k + 1, g: i })); }
+  for (let i = from; i <= to; i++) V[i][2].split(' ').forEach((_, k) => out.push({ g: i, w: k + 1 }));
   return out;
 };
 
-/* ---------- speech (letters) ---------- */
-let arVoice = null;
-function loadVoices() { const vs = speechSynthesis.getVoices(); arVoice = vs.find(v => /^ar/i.test(v.lang)) || null; }
-if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
-function speak(text) {
-  if (!('speechSynthesis' in window)) return toast('المتصفح لا يدعم النطق الآلي — استمع للأمثلة القرآنية');
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text); u.lang = 'ar-SA'; if (arVoice) u.voice = arVoice; u.rate = 0.7;
-  speechSynthesis.speak(u);
-  if (!arVoice && speechSynthesis.getVoices().length) toast('لا يوجد صوت عربي في جهازك للنطق الآلي — استمع للأمثلة القرآنية بصوت القارئ');
+/* ---------- المايك: نطقك صح ولا غلط ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function listen() {
+  return new Promise((res, rej) => {
+    if (!SR) return rej('nosr');
+    const r = new SR(); r.lang = 'ar-SA'; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
+    let got = false;
+    r.onresult = e => { got = true; res([...e.results[0]].map(x => x.transcript)); };
+    r.onerror = e => { if (!got) rej(e.error || 'err'); };
+    r.onend = () => { if (!got) rej('no-speech'); };
+    try { r.start(); } catch (e) { rej('busy'); }
+    setTimeout(() => { if (!got) { try { r.abort(); } catch (e) { } rej('no-speech'); } }, 9000);
+  });
+}
+const micErr = e => e === 'nosr' ? 'المتصفح ده مش بيدعم التعرّف على الصوت. استخدم Google Chrome على الموبايل أو الكمبيوتر.'
+  : e === 'not-allowed' || e === 'service-not-allowed' ? 'لازم تسمح للموقع يستخدم المايك (من علامة القفل جنب الرابط).'
+  : e === 'no-speech' ? 'ما سمعتكش 🙂 دوس تاني وقول الكلمة بصوت واضح.'
+  : e === 'network' ? 'التعرّف على الصوت محتاج إنترنت.' : 'حصلت مشكلة في المايك، جرّب تاني.';
+const skel = s => s.normalize('NFC').replace(/و\u0670/g, '').replace(/[\u0670\u064B-\u065F\u06D6-\u06ED\u0640\u08F0-\u08F2]/g, '')
+  .replace(/[ٱأإآءؤئا]/g, '').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^\u0621-\u064A ]/g, '').replace(/\s+/g, ' ').trim();
+function lev(a, b) { const m = a.length, n = b.length; if (!m || !n) return Math.max(m, n); let p = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { const c = [i]; for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[n]; }
+const sim = (a, b) => { a = skel(a); b = skel(b); if (!a && !b) return 1; return 1 - lev(a, b) / Math.max(a.length, b.length); };
+function judgeWord(target, alts) {
+  let best = 0, heard = alts[0] || '';
+  for (const t of alts) { const cands = [t, ...t.split(/\s+/)]; for (const c of cands) { const x = sim(target, c); if (x > best) { best = x; heard = c; } } }
+  return { score: best, heard, ok: best >= 0.8, near: best >= 0.5 };
+}
+function judgeAyah(g, alts) {
+  const words = V[g][2].split(' ');
+  let bestRes = null;
+  for (const t of alts) {
+    const heard = t.split(/\s+/).filter(Boolean); let j = 0; const res = words.map(w => {
+      for (let k = j; k < Math.min(heard.length, j + 3); k++) if (sim(w, heard[k]) >= 0.7) { j = k + 1; return true; }
+      return false;
+    });
+    const n = res.filter(Boolean).length; if (!bestRes || n > bestRes.n) bestRes = { n, res, text: t };
+  }
+  return bestRes;
+}
+/* شرح نطق الكلمة حرف حرف */
+const LNAME = { 'ا': 'ألف', 'ب': 'باء', 'ت': 'تاء', 'ث': 'ثاء', 'ج': 'جيم', 'ح': 'حاء', 'خ': 'خاء', 'د': 'دال', 'ذ': 'ذال', 'ر': 'راء', 'ز': 'زاي', 'س': 'سين', 'ش': 'شين', 'ص': 'صاد', 'ض': 'ضاد', 'ط': 'طاء', 'ظ': 'ظاء', 'ع': 'عين', 'غ': 'غين', 'ف': 'فاء', 'ق': 'قاف', 'ك': 'كاف', 'ل': 'لام', 'م': 'ميم', 'ن': 'نون', 'ه': 'هاء', 'و': 'واو', 'ي': 'ياء', 'ى': 'ألف', 'ة': 'تاء مربوطة', 'ء': 'همزة', 'أ': 'همزة', 'إ': 'همزة', 'ؤ': 'همزة', 'ئ': 'همزة', 'آ': 'همزة ممدودة', 'ٱ': 'همزة وصل' };
+function breakdown(word) {
+  const w = word.replace(/[\u06D6-\u06DC\u06DE\u06E9]/g, '');
+  const parts = []; let cur = null;
+  for (const ch of w) { if (LNAME[ch]) { cur && parts.push(cur); cur = { b: ch, m: '' }; } else if (cur) cur.m += ch; }
+  cur && parts.push(cur);
+  return parts.map((p, i) => {
+    const m = p.m, prev = parts[i - 1], next = parts[i + 1];
+    let d;
+    if (p.b === 'ٱ') d = i === 0 ? 'همزة وصل: بتتنطق «أَ» لو بدأت بيها، وبتسقط لو وصلت الكلام' : 'همزة وصل: ما بتتنطقش';
+    else if (/\u0651/.test(m)) d = `${LNAME[p.b]} مشدّدة: بتتنطق مرتين (ساكنة ثم ${/\u064E/.test(m) ? 'مفتوحة' : /\u0650/.test(m) ? 'مكسورة' : /\u064F/.test(m) ? 'مضمومة' : 'متحركة'})`;
+    else if (/[\u064B\u0657\u08F0]/.test(m)) d = `${LNAME[p.b]} بتنوين فتح: «${p.b}َنْ»`;
+    else if (/[\u064D\u0656\u08F2]/.test(m)) d = `${LNAME[p.b]} بتنوين كسر: «${p.b}ِنْ»`;
+    else if (/[\u064C\u065E\u08F1]/.test(m)) d = `${LNAME[p.b]} بتنوين ضم: «${p.b}ُنْ»`;
+    else if (/\u064E/.test(m)) d = `${LNAME[p.b]} مفتوحة${/\u0670/.test(m) ? ' وبعدها مدّ (ألف صغيرة) حركتين' : ''}`;
+    else if (/\u0650/.test(m)) d = `${LNAME[p.b]} مكسورة`;
+    else if (/\u064F/.test(m)) d = `${LNAME[p.b]} مضمومة`;
+    else if (/[\u0652\u06E1]/.test(m)) d = `${LNAME[p.b]} ساكنة${'قطبجد'.includes(p.b) ? ' — فيها قلقلة (اهتزاز خفيف)' : ''}`;
+    else if (/\u0653/.test(m) || p.b === 'آ') d = `${LNAME[p.b]} عليها مدّ طويل (٤–٦ حركات)`;
+    else if (p.b === 'ا' && prev && /\u064E/.test(prev.m)) d = 'ألف مدّ: طوّل الفتحة حركتين';
+    else if (p.b === 'و' && prev && /\u064F/.test(prev.m)) d = 'واو مدّ: طوّل الضمة حركتين';
+    else if ((p.b === 'ي' || p.b === 'ى') && prev && /\u0650/.test(prev.m)) d = 'ياء مدّ: طوّل الكسرة حركتين';
+    else if (next && /\u0651/.test(next.m)) d = `${LNAME[p.b]} ما بتتنطقش (بتدخل في الحرف المشدّد اللي بعدها)`;
+    else if (p.b === 'ا' || p.b === 'ى') d = 'ألف ما بتتنطقش هنا';
+    else d = `${LNAME[p.b]} ${i === parts.length - 1 ? 'آخر الكلمة' : 'ساكنة'}`;
+    return [p.b + m, d];
+  });
 }
 
 /* ---------- Quran text rendering ---------- */
@@ -164,39 +246,116 @@ const BASM = V[0][2];
 const firstHint = w => { const m = w.match(/^[^\u0621-\u064A\u0671]*[\u0621-\u064A\u0671][\u064B-\u065F\u0670\u06D6-\u06ED]*/); return (m ? m[0] : w.slice(0, 1)) + 'ـ'; };
 function renderText(p) {
   const [a, b] = P[p - 1]; let h = '';
+  const last = st.pos && st.pos.g;
   for (let i = a; i <= b; i++) {
     const [s, n, t] = V[i];
     if (n === 1) {
       h += `<span class="sh">سورة ${surahName(s)}</span>`;
       if (s !== 1 && s !== 9) h += `<span class="bs">${BASM}</span>`;
     }
-    h += `<span class="v" data-g="${i}">` + t.split(' ').map((w, k) => `<span class="w" data-g="${i}" data-w="${k + 1}"><span class="t">${w}</span><span class="h">${firstHint(w)}</span></span>`).join(' ') + ` <span class="ae" data-g="${i}" title="استمع للآية">${ar(n)}</span></span> `;
+    h += `<span class="v${i === last ? ' last' : ''}" data-g="${i}">` + t.split(' ').map((w, k) => `<span class="w" data-g="${i}" data-w="${k + 1}"><span class="t">${w}</span><span class="h">${firstHint(w)}</span></span>`).join(' ') + ` <span class="ae" data-g="${i}" title="استمع للآية">${ar(n)}</span><button class="tf" data-g="${i}" aria-label="تفسير الآية ${ar(n)}">تفسير</button></span> `;
   }
   return h;
 }
-function bindText(root, { reveal = false } = {}) {
+function bindText(root) {
   root.addEventListener('click', e => {
-    const w = e.target.closest('.w'), ae = e.target.closest('.ae');
+    const w = e.target.closest('.w'), ae = e.target.closest('.ae'), tf = e.target.closest('.tf');
+    if (tf) return openAyah(+tf.dataset.g);
     if (w) {
-      const g = +w.dataset.g, [s, a] = V[g];
-      if ((root.classList.contains('hint') || root.classList.contains('hide')) && !w.classList.contains('shown')) { w.classList.add('shown'); }
-      playQueue([{ s, a, w: +w.dataset.w, g }], { title: 'نطق الكلمة', onStep: it => markWord(root, it) });
+      const g = +w.dataset.g, n = +w.dataset.w;
+      if ((root.classList.contains('hint') || root.classList.contains('hide')) && !w.classList.contains('shown')) w.classList.add('shown');
+      playWord(g, n, root);
     } else if (ae) {
       const g = +ae.dataset.g;
-      playQueue(verseItems(g, g, false), { title: 'تلاوة الآية', rep: 1, onStep: it => markVerse(root, it) });
+      playQueue(verseItems(g, g, false), { title: 'تلاوة الآية', onStep: it => markVerse(root, it), onWord: (g, w) => markNow(root, g, w) });
     }
   });
 }
 function markVerse(root, it) {
   $$('.v.on').forEach(e => e.classList.remove('on')); $$('.w.now').forEach(e => e.classList.remove('now'));
-  const el = root.querySelector(`.v[data-g="${it.g}"]`); if (el) { el.classList.add('on'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  const el = root && root.querySelector(`.v[data-g="${it.g}"]`); if (el) { el.classList.add('on'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
   drawHl(it.g);
+}
+function markNow(root, g, w) {
+  root.querySelectorAll('.w.now').forEach(e => e.classList.remove('now'));
+  const el = root.querySelector(`.w[data-g="${g}"][data-w="${w}"]`); if (el) el.classList.add('now');
 }
 function markWord(root, it) {
   $$('.w.now').forEach(e => e.classList.remove('now')); $$('.v.on').forEach(e => e.classList.remove('on'));
-  const el = root.querySelector(`.w[data-g="${it.g}"][data-w="${it.w}"]`); if (el) { el.classList.add('now'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  const el = root && root.querySelector(`.w[data-g="${it.g}"][data-w="${it.w}"]`); if (el) { el.classList.add('now'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
   drawHl(it.g);
 }
+
+/* ---------- شريط الكلمة: اسمعها، ببطء، قولها انت ---------- */
+let wbCur = null;
+function playWord(g, n, root, rate) {
+  wbCur = { g, n, root };
+  playQueue([{ g, w: n }], { title: 'نطق الكلمة — الحصري', rate, onStep: it => root && markWord(root, it) });
+  showWordBar();
+}
+function showWordBar() {
+  const { g, n } = wbCur; const word = V[g][2].split(' ')[n - 1];
+  const bar = $('#wbar');
+  bar.innerHTML = `<div class="wb-top"><b class="wb-word">${word}</b><button class="icon-btn" id="wbX" aria-label="إغلاق">✕</button></div>
+    <div class="row gap">
+      <button class="btn" id="wbAgain">🔊 اسمعها تاني</button>
+      <button class="btn ghost" id="wbSlow">🐢 ببطء</button>
+      <button class="btn gold" id="wbMic">🎤 قولها انت</button>
+    </div>
+    <div id="wbRes"></div>`;
+  bar.hidden = false;
+  $('#wbX').onclick = () => { bar.hidden = true; };
+  $('#wbAgain').onclick = () => playWord(g, n, wbCur.root);
+  $('#wbSlow').onclick = () => playWord(g, n, wbCur.root, 0.7);
+  $('#wbMic').onclick = () => micWord(word, $('#wbRes'), () => playWord(g, n, wbCur.root, 0.7));
+}
+async function micWord(word, out, replaySlow) {
+  if (pl.active) stop();
+  out.innerHTML = '<p class="listening">🎤 بسمعك… قول الكلمة دلوقتي</p>';
+  let alts;
+  try { alts = await listen(); } catch (e) { out.innerHTML = `<p class="res bad">${micErr(e)}</p>`; return; }
+  const r = judgeWord(word, alts);
+  const bd = breakdown(word);
+  out.innerHTML = r.ok
+    ? `<p class="res ok">✓ صح! نطقتها كويس ما شاء الله.</p><p class="note">اللي سمعته: «${esc(r.heard)}»</p>`
+    : `<p class="res ${r.near ? 'near' : 'bad'}">${r.near ? '≈ قريب، بس محتاج تظبطها' : '✗ مش مظبوطة'}</p>
+       <p class="note">اللي سمعته منك: «${esc(r.heard)}» — والصح: «${word}»</p>
+       <h4>تقولها صح إزاي؟ حرف حرف:</h4>
+       <ol class="bd">${bd.map(([c, d]) => `<li><b>${c}</b><span>${d}</span></li>`).join('')}</ol>
+       <button class="btn ghost" id="wbHear">اسمع الحصري ببطء وردّد وراه</button>`;
+  const h = out.querySelector('#wbHear'); if (h) h.onclick = replaySlow;
+}
+
+/* ---------- نافذة الآية: التفسير + سمّع الآية ---------- */
+function tafsirOf(g) {
+  if (TF[g]) return { text: TF[g], from: g };
+  let k = g; while (k > 0 && !TF[k] && V[k - 1][0] === V[g][0]) k--;
+  return { text: TF[k] || '', from: k };
+}
+function openAyah(g) {
+  const [s, n, t] = V[g]; const info = SI[s - 1]; const tf = tafsirOf(g);
+  const m = $('#ayahM');
+  m.querySelector('.sheet').innerHTML = `
+    <div class="sheet-h"><h2>سورة ${surahName(s)} — آية ${ar(n)}</h2><button class="icon-btn" data-close aria-label="إغلاق">✕</button></div>
+    <div class="qtext small" id="aText">${t.split(' ').map((w, k) => `<span class="w" data-g="${g}" data-w="${k + 1}"><span class="t">${w}</span></span>`).join(' ')} <span class="ae">${ar(n)}</span></div>
+    <div class="row gap"><button class="btn" id="aPlay">🔊 اسمع الآية (الحصري)</button><button class="btn gold" id="aMic">🎤 سمّع الآية</button></div>
+    <div id="aRes"></div>
+    <section class="tafs"><h3>معناها ببساطة</h3><p>${esc(tf.text)}</p>${tf.from !== g ? `<p class="note">التفسير ده بيشرح الآيات من ${ar(V[tf.from][1])} لحد ${ar(n)} مع بعض.</p>` : ''}<p class="note">المصدر: التفسير الميسّر (مجمع الملك فهد).</p></section>
+    <section class="tafs"><h3>السورة دي نزلت فين وإمتى؟</h3><p><b>${info[2]}</b></p><p>${esc(info[3])}</p></section>`;
+  m.hidden = false;
+  const box = $('#aText');
+  box.addEventListener('click', e => { const w = e.target.closest('.w'); if (w) playWord(g, +w.dataset.w, box); });
+  $('#aPlay').onclick = () => playQueue([{ g }], { title: 'تلاوة الآية', onWord: (gg, w) => markNow(box, gg, w), onEnd: () => box.querySelectorAll('.now').forEach(x => x.classList.remove('now')) });
+  $('#aMic').onclick = async () => {
+    if (pl.active) stop();
+    const out = $('#aRes'); out.innerHTML = '<p class="listening">🎤 بسمعك… اقرا الآية من حفظك</p>';
+    let alts; try { alts = await listen(); } catch (e) { out.innerHTML = `<p class="res bad">${micErr(e)}</p>`; return; }
+    const r = judgeAyah(g, alts); const tot = r.res.length;
+    box.querySelectorAll('.w').forEach((el, i) => { el.classList.remove('okw', 'badw'); el.classList.add(r.res[i] ? 'okw' : 'badw'); });
+    out.innerHTML = `<p class="res ${r.n === tot ? 'ok' : r.n >= tot * 0.7 ? 'near' : 'bad'}">${r.n === tot ? '✓ ممتاز! قريتها كاملة صح' : `قريت ${ar(r.n)} كلمة صح من ${ar(tot)}`}</p><p class="note">الكلمات اللي باللون الأحمر فاتتك أو ما اتسمعتش كويس. دوس عليها تسمعها.</p>`;
+  };
+}
+document.addEventListener('click', e => { const m = e.target.closest('.modal'); if (m && m.id === 'ayahM' && (e.target === m || e.target.closest('[data-close]'))) { m.hidden = true; } });
 
 /* ---------- Mushaf image with ayah overlay ---------- */
 const IMG_W = 910, IMG_H = 1287, L0 = 148, LH = 68.65, XL = 118 / IMG_W, XR = 792 / IMG_W, MW = 0.026;
@@ -245,6 +404,8 @@ const views = ['home', 'hifz', 'mushaf', 'letters', 'adhkar'];
 function route() {
   let v = location.hash.slice(1); if (!views.includes(v)) v = 'home';
   if (pl.active) stop();
+  $('#wbar').hidden = true;
+  st.view = v; save();
   $$('.view').forEach(e => e.classList.toggle('on', e.id === 'v-' + v));
   $$('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
   ({ home: renderHome, hifz: renderHifz, mushaf: renderMushaf, letters: renderLetters, adhkar: renderAdhkar })[v]();
@@ -283,17 +444,21 @@ function renderHome() {
   </div></div>
   <div class="wrap grid home-cards">
     <div class="card"><h3>${partOfDay() === 'm' ? 'أذكار الصباح' : 'أذكار المساء'}</h3><p class="mute">${dkProgressText(partOfDay())}</p><a class="btn" href="#adhkar">افتح الأذكار</a></div>
-    <div class="card"><h3>تعلّم نطق الحروف</h3><p class="mute">مخرج كل حرف، نطقه بالحركات، وأمثلة من القرآن بصوت القارئ.</p><a class="btn" href="#letters">ابدأ بالحروف</a></div>
-    <div class="card"><h3>تابع القراءة</h3><p class="mute">آخر صفحة فتحتها: ${ar(st.lastPage)} — ${pageTitle(st.lastPage)}</p><a class="btn" href="#mushaf">أكمل القراءة</a></div>
+    <div class="card"><h3>تعلّم نطق الحروف</h3><p class="mute">مخرج كل حرف، ونطقه بالحركات بصوت الشيخ الحصري، وتقدر تقوله بالمايك وتعرف صح ولا غلط.</p><a class="btn" href="#letters">ابدأ بالحروف</a></div>
+    <div class="card resume"><h3>كمّل من حيث وقفت</h3>
+      <p class="mute">${st.pos ? 'كنت واقف عند: <b>' + posText() + '</b>' : 'لسه ما بدأتش.'}</p>
+      <p class="mute">${st.lastWird ? `آخر ورد حفظته: <b>صفحة ${ar(st.lastWird.p)}</b> — ${pageTitle(st.lastWird.p)} — ${fmtDay(st.lastWird.d)}` : 'لسه ما سجّلتش صفحة محفوظة.'}</p>
+      ${st.pos ? '<button class="btn" id="hResume">كمّل من هنا</button>' : '<a class="btn" href="#hifz">ابدأ</a>'}</div>
     <div class="card"><h3>طريقة الحفظ</h3><p class="mute">استمع، كرّر كل آية، اربطها بما قبلها، ثم اختبر نفسك بإخفاء الكلمات. نذكّرك بالمراجعة بعد ١، ٣، ٧، ١٤، ٣٠ يومًا.</p><a class="btn" href="#hifz">ورد الحفظ</a></div>
   </div>`;
   $('#hStart').onclick = () => { if (done && rev) hifzPage = dueReviews()[0], hifzMode = 'r'; else if (done) { hifzPage = sequence().find(x => !st.mem[x]) || p; hifzMode = 'n'; } else { hifzPage = p; hifzMode = 'n'; } go('hifz'); };
   $('#hRead').onclick = () => { readPage = p; go('mushaf'); };
+  const hr = $('#hResume'); if (hr) hr.onclick = () => { hifzPage = pageOf[st.pos.g]; hifzMode = st.mem[hifzPage] ? 'r' : 'n'; go('hifz'); };
   $('#hThumb').onclick = () => { readPage = p; go('mushaf'); };
 }
 
 /* ---------- MUSHAF (reader) ---------- */
-let readPage = st.lastPage || 1, readMode = 'img';
+let readPage = st.lastPage || 1, readMode = st.readMode || 'img';
 function pageBar(p, id) {
   return `<div class="pagebar">
     <div class="row">
@@ -336,19 +501,22 @@ function renderMushaf() {
           </div>
           <p class="note" style="margin-top:10px">${readMode === 'img' ? 'اضغط على أي آية في الصفحة لتسمعها وتظهر مظلّلة.' : 'اضغط على أي كلمة لتسمع نطقها، وعلى رقم الآية لتسمع الآية كاملة.'}</p>
         </div>
-        <div class="tip">للتعلّم: اختر «نص تفاعلي» واضغط «كلمة بكلمة» لتسمع كل كلمة منفصلة وهي مظلّلة، ثم ردّدها بعد القارئ.</div>
+        ${readMode === 'img' ? '<button class="btn ghost" id="rTaf">تفسير الآية</button>' : ''}
+        <div class="tip">للتعلّم: اختر «نص تفاعلي» ودوس على أي كلمة: هتسمعها بصوت الحصري، وتقدر تقولها بالمايك وتعرف نطقك صح ولا غلط. وتحت كل آية زرار «تفسير».</div>
         <button class="btn ghost" id="rHifz">احفظ هذه الصفحة</button>
       </div>
     </div></div>`;
   const root = $('#v-mushaf');
   bindPageBar(root, 'r', () => readPage, v => { readPage = v; stop(); renderMushaf(); });
-  root.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { readMode = b.dataset.m; stop(); renderMushaf(); });
+  root.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { readMode = st.readMode = b.dataset.m; save(); stop(); renderMushaf(); });
   const tx = $('#rText'); if (tx) bindText(tx);
   const box = root.querySelector('.mimg');
-  if (box) bindImg(box, g => playQueue(verseItems(g, g, false), { title: 'تلاوة الآية', onStep: it => drawHl(it.g) }));
-  $('#rPlay').onclick = () => playQueue(verseItems(a, b), { title: 'تلاوة الصفحة ' + ar(p), onStep: it => tx ? markVerse(tx, it) : drawHl(it.g), onEnd: () => toast('انتهت الصفحة') });
+  if (box) bindImg(box, g => { curAyah = g; updAyahBtn(); playQueue(verseItems(g, g, false), { title: 'تلاوة الآية', onStep: it => drawHl(it.g) }); });
+  $('#rPlay').onclick = () => playQueue(verseItems(a, b), { title: 'تلاوة الصفحة ' + ar(p), onStep: it => { if (it.g >= 0) { curAyah = it.g; updAyahBtn(); } tx ? markVerse(tx, it) : drawHl(it.g); }, onWord: tx ? (g, w) => markNow(tx, g, w) : null, onEnd: () => toast('انتهت الصفحة') });
+  let curAyah = a; const updAyahBtn = () => { const bt = $('#rTaf'); if (bt) bt.textContent = `تفسير آية ${ar(V[curAyah][1])} (${surahName(V[curAyah][0])})`; };
+  const rt = $('#rTaf'); if (rt) { updAyahBtn(); rt.onclick = () => openAyah(curAyah); }
   $('#rWords').onclick = () => {
-    if (readMode === 'img') { readMode = 'txt'; renderMushaf(); $('#rWords').click(); return; }
+    if (readMode === 'img') { readMode = st.readMode = 'txt'; save(); renderMushaf(); $('#rWords').click(); return; }
     playQueue(wordItems(a, b), { title: 'كلمة بكلمة — صفحة ' + ar(p), onStep: it => markWord($('#rText'), it) });
   };
   $('#rHifz').onclick = () => { hifzPage = p; hifzMode = st.mem[p] ? 'r' : 'n'; go('hifz'); };
@@ -360,22 +528,28 @@ addEventListener('keydown', e => {
 });
 
 /* ---------- HIFZ ---------- */
-let hifzPage = null, hifzMode = 'n', hideMode = 'show', hifzView = 'txt';
+let scrolledFor = 0;
+let hifzPage = st.hifzPage || null, hifzMode = 'n', hideMode = st.hideMode || 'show', hifzView = st.hifzView || 'txt';
 function renderHifz() {
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   const { list, done } = todayPages();
   if (!hifzPage) { hifzPage = done ? (dueReviews()[0] || list[0]) : list[0]; hifzMode = done && dueReviews().length ? 'r' : 'n'; }
+  if (st.mem[hifzPage] && st.mem[hifzPage] !== today()) hifzMode = 'r';
+  st.hifzPage = hifzPage; st.hideMode = hideMode; st.hifzView = hifzView; save();
   const p = hifzPage, [a, b] = P[p - 1];
-  const isMem = !!st.mem[p], revs = dueReviews();
-  const title = hifzMode === 'r' ? 'مراجعة' : (list.includes(p) ? 'ورد اليوم' : 'حفظ');
+  const isMem = !!st.mem[p], revs = dueReviews(), due = revs.includes(p);
+  const posHere = st.pos && st.pos.g >= a && st.pos.g <= b ? st.pos.g : null;
+  const title = isMem ? (due ? 'مراجعة' : 'صفحة محفوظة') : (list.includes(p) ? 'ورد اليوم' : 'حفظ');
   $('#v-hifz').innerHTML = `
   <div class="band"><div class="wrap">
     <p class="mute">${title} — ${pageTitle(p)} — الجزء ${ar(pageJuz[p - 1])}</p>
-    <h1>صفحة ${ar(p)} ${isMem ? '<span class="done-badge" style="font-size:16px;vertical-align:middle">✓ محفوظة</span>' : ''}</h1>
-    <p class="mute">${ar(b - a + 1)} آيات (${surahName(V[a][0])} ${ar(V[a][1])} ← ${surahName(V[b][0])} ${ar(V[b][1])}). ${done ? 'أتممت ورد اليوم ✓' : `ورد اليوم: ${list.map(x => 'صفحة ' + ar(x)).join(' و')}`}</p>
+    <h1>صفحة ${ar(p)} ${isMem ? `<span class="done-badge" style="font-size:16px;vertical-align:middle">✓ محفوظة ${fmtDay(st.mem[p])}</span>` : '<span class="todo-badge">لسه ما اتحفظتش</span>'}</h1>
+    <p class="mute">${ar(b - a + 1)} آيات (${surahName(V[a][0])} ${ar(V[a][1])} ← ${surahName(V[b][0])} ${ar(V[b][1])}). ${done ? 'خلّصت ورد النهارده ✓' : `ورد النهارده: ${list.map(x => 'صفحة ' + ar(x)).join(' و')}`}</p>
+    ${st.lastWird ? `<p class="mute">آخر ورد حفظته: صفحة ${ar(st.lastWird.p)} — ${fmtDay(st.lastWird.d)}</p>` : ''}
   </div></div>
   <div class="wrap">
     ${pageBar(p, 'h')}
+    ${posHere !== null ? `<div class="resume-bar"><span>📌 كنت واقف هنا عند <b>آية ${ar(V[posHere][1])}</b> (${surahName(V[posHere][0])})</span><button class="btn gold" id="hCont">كمّل من الآية دي</button></div>` : ''}
     <div class="mwrap">
       <div>
         <div class="row gap" style="justify-content:space-between;margin-bottom:10px">
@@ -390,15 +564,22 @@ function renderHifz() {
           </div>
         </div>
         <div id="hMain">${hifzView === 'img' ? imgHTML(p) : `<div class="qtext ${hideMode === 'show' ? '' : hideMode}" id="hText">${renderText(p)}</div>`}</div>
-        <p class="note">${hideMode === 'show' ? 'اختر «أول حرف» أو «مخفي» لتختبر حفظك. اضغط على الكلمة المخفية لتظهر وتسمعها.' : 'حاول أن تتذكّر الكلمة أولًا، ثم اضغط عليها لتتأكّد.'}</p>
+        <p class="note">${hideMode === 'show' ? 'دوس على أي كلمة تسمعها بصوت الحصري وتقولها بالمايك. وزرار «تفسير» تحت كل آية بيشرح معناها.' : 'حاول تفتكر الكلمة الأول، وبعدين دوس عليها تتأكد. أو افتح «تفسير» ودوس «سمّع الآية» واقراها من حفظك بالمايك.'}</p>
       </div>
       <div class="side">
+        <div class="hifz-actions">
+          ${isMem
+            ? `${due ? '<button class="btn gold big" id="hRev">راجعتها ✓</button>' : ''}
+               <button class="btn ghost danger big" id="hUndo">✗ محفظتهاش</button>`
+            : '<button class="btn gold big" id="hDone">✓ حفظتها</button>'}
+          <button class="btn big" id="hNextP">التالي ←</button>
+        </div>
         <div class="card">
-          <h3>التكرار مع القارئ</h3>
+          <h3>التكرار مع الشيخ الحصري</h3>
           <label class="field">كرّر كل آية
             <div class="seg">${[1, 3, 5, 7, 10].map(n => `<button class="chip ${st.rep === n ? 'on' : ''}" data-rep="${n}">${ar(n)}×</button>`).join('')}</div>
           </label>
-          <label class="row gap" style="margin:10px 0"><input type="checkbox" id="hLink" ${st.link ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--gold)"> اربط كل آية بما قبلها</label>
+          <label class="row gap" style="margin:10px 0"><input type="checkbox" id="hLink" ${st.link ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--gold)"> اربط كل آية باللي قبلها</label>
           <div class="row gap">
             <button class="btn" id="hDrill">ابدأ التكرار</button>
             <button class="btn ghost" id="hListen">استمع للصفحة</button>
@@ -408,48 +589,49 @@ function renderHifz() {
         <div class="card">
           <h3>الطريقة السهلة للحفظ</h3>
           <ol class="steps">
-            <li><span>استمع للصفحة كاملة مرتين وعينك على الكلمات.</span></li>
-            <li><span>اضغط «ابدأ التكرار»: كل آية تتكرر ${ar(st.rep)} مرات، ردّدها مع القارئ.</span></li>
-            <li><span>مع «الربط» يقرأ القارئ الآيات من أولها بعد كل آية جديدة.</span></li>
-            <li><span>اختبر نفسك بـ«أول حرف» ثم «مخفي» واقرأ الصفحة من ذاكرتك.</span></li>
-            <li><span>إذا قرأتها بلا خطأ سجّلها محفوظة، وسنذكّرك بمراجعتها.</span></li>
+            <li><span>اسمع الصفحة كاملة مرتين وعينك على الكلمات.</span></li>
+            <li><span>افتح «تفسير» لكل آية عشان تفهم معناها، الفهم بيثبّت الحفظ.</span></li>
+            <li><span>دوس «ابدأ التكرار»: كل آية هتتكرر ${ar(st.rep)} مرات، ردّدها مع الشيخ.</span></li>
+            <li><span>اختبر نفسك بـ«أول حرف» وبعدين «مخفي»، وسمّع كل آية بالمايك.</span></li>
+            <li><span>لو قريتها من غير غلط دوس «حفظتها»، ولو حسّيت إنها لسه مش ثابتة دوس «محفظتهاش».</span></li>
           </ol>
         </div>
-        ${st.mem[p] === today()
-      ? `<div class="card"><span class="done-badge">✓ حفظتها اليوم</span><p class="mute">ستظهر لك في المراجعة غدًا إن شاء الله.</p><button class="btn ghost" id="hNext">احفظ صفحة إضافية</button></div>`
-      : hifzMode === 'r' || isMem
-      ? `<button class="btn gold big" id="hRev">راجعت الصفحة ✓</button>`
-      : `<button class="btn gold big" id="hDone">حفظت الصفحة ✓</button>`}
-        <div class="card"><h3>مراجعات اليوم</h3>${revs.length ? `<div class="rev-list">${revs.map(x => `<button class="chip ${x === p ? 'on' : ''}" data-rv="${x}">صفحة ${ar(x)}</button>`).join('')}</div>` : '<p class="mute">لا توجد مراجعات مطلوبة اليوم.</p>'}</div>
+        <div class="card"><h3>مراجعات النهارده</h3>${revs.length ? `<div class="rev-list">${revs.map(x => `<button class="chip ${x === p ? 'on' : ''}" data-rv="${x}">صفحة ${ar(x)}</button>`).join('')}</div>` : '<p class="mute">مفيش مراجعات مطلوبة النهارده.</p>'}</div>
       </div>
     </div>
   </div>`;
   const root = $('#v-hifz');
-  bindPageBar(root, 'h', () => hifzPage, v => { hifzPage = v; hifzMode = st.mem[v] ? 'r' : 'n'; stop(); renderHifz(); });
+  const goPage = v => { hifzPage = v; hifzMode = st.mem[v] ? 'r' : 'n'; stop(); renderHifz(); window.scrollTo(0, 0); };
+  bindPageBar(root, 'h', () => hifzPage, goPage);
   root.querySelectorAll('[data-hv]').forEach(x => x.onclick = () => { hifzView = x.dataset.hv; stop(); renderHifz(); });
   root.querySelectorAll('[data-hm]').forEach(x => x.onclick = () => { hideMode = x.dataset.hm; if (hifzView === 'img') hifzView = 'txt'; stop(); renderHifz(); });
   root.querySelectorAll('[data-rep]').forEach(x => x.onclick = () => { st.rep = +x.dataset.rep; save(); renderHifz(); });
-  root.querySelectorAll('[data-rv]').forEach(x => x.onclick = () => { hifzPage = +x.dataset.rv; hifzMode = 'r'; stop(); renderHifz(); });
+  root.querySelectorAll('[data-rv]').forEach(x => x.onclick = () => goPage(+x.dataset.rv));
   $('#hLink').onchange = e => { st.link = e.target.checked; save(); };
   const tx = $('#hText'); if (tx) bindText(tx);
   const box = root.querySelector('.mimg');
   if (box) bindImg(box, g => playQueue(verseItems(g, g, false), { title: 'تلاوة الآية', rep: st.rep, onStep: it => drawHl(it.g) }));
   const step = it => tx ? markVerse(tx, it) : drawHl(it.g);
-  $('#hListen').onclick = () => playQueue(verseItems(a, b), { title: 'استماع — صفحة ' + ar(p), onStep: step });
+  const onWord = tx ? (g, w) => markNow(tx, g, w) : null;
+  $('#hListen').onclick = () => playQueue(verseItems(a, b), { title: 'استماع — صفحة ' + ar(p), onStep: step, onWord });
   $('#hWords').onclick = () => { if (!tx) { hifzView = 'txt'; renderHifz(); $('#hWords').click(); return; } playQueue(wordItems(a, b), { title: 'كلمة بكلمة', onStep: it => markWord(tx, it) }); };
-  $('#hDrill').onclick = () => {
+  const drill = from => {
     const items = [];
-    for (let i = a; i <= b; i++) {
+    for (let i = from; i <= b; i++) {
       const [s, n] = V[i];
-      if (n === 1 && s !== 1 && s !== 9) items.push({ s: 1, a: 1, basm: true, rep: 1, g: -1 });
-      items.push({ s, a: n, g: i, rep: st.rep });
-      if (st.link && i > a) for (let k = a; k <= i; k++) items.push({ s: V[k][0], a: V[k][1], g: k, rep: 1 });
+      if (n === 1 && s !== 1 && s !== 9) items.push({ basm: true, rep: 1, g: -1 });
+      items.push({ g: i, rep: st.rep });
+      if (st.link && i > from) for (let k = from; k <= i; k++) items.push({ g: k, rep: 1 });
     }
-    playQueue(items, { title: 'تكرار الحفظ — صفحة ' + ar(p), rep: st.rep, onStep: step, onEnd: () => toast('أحسنت! الآن اختبر نفسك بوضع «أول حرف»') });
+    playQueue(items, { title: 'تكرار الحفظ — صفحة ' + ar(p), rep: st.rep, onStep: step, onWord, onEnd: () => toast('أحسنت! دلوقتي اختبر نفسك بوضع «أول حرف»') });
   };
-  const d = $('#hDone'); if (d) d.onclick = () => { markMemorized(p); stop(); toast('ما شاء الله! سُجّلت الصفحة ' + ar(p) + ' محفوظة'); const t = todayPages(); hifzPage = t.done ? null : t.list.find(x => !st.mem[x]) || null; hifzMode = 'n'; renderHifz(); };
-  const nx = $('#hNext'); if (nx) nx.onclick = () => { hifzPage = sequence().find(x => !st.mem[x]) || p; hifzMode = 'n'; renderHifz(); };
-  const r = $('#hRev'); if (r) r.onclick = () => { markReviewed(p); stop(); toast('أحسنت، المراجعة القادمة بعد ' + ar(INTERVALS[st.rev[p].s]) + ' يوم'); const n = dueReviews()[0]; hifzPage = n || null; hifzMode = n ? 'r' : 'n'; renderHifz(); };
+  $('#hDrill').onclick = () => drill(a);
+  const hc = $('#hCont'); if (hc) hc.onclick = () => drill(posHere);
+  const d = $('#hDone'); if (d) d.onclick = () => { markMemorized(p); stop(); toast('ما شاء الله! اتسجّلت صفحة ' + ar(p) + ' محفوظة'); renderHifz(); };
+  const u = $('#hUndo'); if (u) u.onclick = async () => { if (await ask(`تشيل صفحة ${ar(p)} من المحفوظ؟ هترجع تظهر لك في ورد الحفظ.`)) { unmarkMemorized(p); stop(); hifzMode = 'n'; toast('اتشالت. خد وقتك وكررها تاني 💪'); renderHifz(); } };
+  const r = $('#hRev'); if (r) r.onclick = () => { markReviewed(p); stop(); toast('أحسنت، المراجعة الجاية بعد ' + ar(INTERVALS[st.rev[p].s]) + ' يوم'); const n = dueReviews()[0]; if (n) goPage(n); else renderHifz(); };
+  $('#hNextP').onclick = () => goPage(nextInSeq(p));
+  if (posHere !== null && tx && scrolledFor !== p) { scrolledFor = p; const el = tx.querySelector('.v.last'); if (el) setTimeout(() => el.scrollIntoView({ block: 'center' }), 50); }
 }
 
 /* ---------- LETTERS ---------- */
@@ -485,63 +667,93 @@ const LET = [
   ['ي', 'ياء', 'وسط اللسان مع ما يحاذيه من الحنك الأعلى. وإذا سكنت بعد كسرة فهي حرف مدّ من الجوف.']
 ];
 const NOJOIN = 'اءدذرزو';
-const normW = w => w.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '').replace(/[ٱآ]/g, 'ا').replace(/[أإؤئ]/g, 'ء');
+const MARKS = '[\\u064B-\\u0652\\u0656\\u0657\\u065E\\u0670\\u06E1\\u08F0-\\u08F2]';
+const TANW = '[\\u064B\\u064C\\u064D\\u0656\\u0657\\u065E\\u08F0-\\u08F2]';
+// كل نوع نطق: [الاسم، الشرح، دالة بتبني التعبير المنتظم للحرف]
+const KINDS = [
+  ['fatha', 'فتحة', 'افتح بُقّك: «َ»', L => `^${L}\\u064E`],
+  ['kasra', 'كسرة', 'انزل بالفك: «ِ»', L => `^${L}\\u0650`],
+  ['damma', 'ضمة', 'ضُمّ شفايفك: «ُ»', L => `^${L}\\u064F`],
+  ['sukun', 'سكون', 'الحرف ساكن من غير حركة', L => `(?<=.)${L}\\u06E1`],
+  ['shadda', 'شدّة', 'الحرف بيتنطق مرتين', L => `(?<=.)${L}\\u0651`],
+  ['tanwin', 'تنوين', 'آخر الكلمة بنون ساكنة', L => `${L}${TANW}$`],
+  ['maddA', 'مدّ بالألف', 'فتحة ممدودة حركتين', L => `${L}\\u064Eا(?!${MARKS})`],
+  ['maddY', 'مدّ بالياء', 'كسرة ممدودة حركتين', L => `${L}\\u0650ي(?!${MARKS})`],
+  ['maddW', 'مدّ بالواو', 'ضمة ممدودة حركتين', L => `${L}\\u064Fو(?!${MARKS})`]
+];
 const exCache = {};
-function examples(L) {
-  if (exCache[L]) return exCache[L];
-  const found = { start: null, mid: null, end: null };
-  const order = []; for (let s = 78; s <= 114; s++) order.push(s); for (let s = 1; s < 78; s++) order.push(s);
-  outer: for (const s of order) {
-    for (let a = 1; a <= S[s - 1][3]; a++) {
-      const g = vIndex[s + ':' + a];
-      const ws = V[g][2].split(' ');
-      for (let k = 0; k < ws.length; k++) {
-        const n = normW(ws[k]); if (n.length < 2) continue;
-        const pos = n[0] === L ? 'start' : n[n.length - 1] === L ? 'end' : n.slice(1, -1).includes(L) ? 'mid' : null;
-        if (pos && !found[pos] && !(L === 'ا' && pos === 'start')) found[pos] = { s, a, w: k + 1, t: ws[k], g };
-        if (found.start && found.mid && found.end) break outer;
-        if (L === 'ا' && found.mid && found.end) break outer;
+const ORDER = (() => { const o = []; for (let s = 78; s <= 114; s++) o.push(s); for (let s = 1; s < 78; s++) o.push(s); return o; })();
+const baseLen = w => (w.match(/[\u0621-\u064A\u0671]/g) || []).length;
+function husaryExamples(Lc) {
+  if (exCache[Lc]) return exCache[Lc];
+  const L = Lc === 'ء' ? '[أإؤئء]' : Lc === 'ا' ? '[^\\s]' : Lc;
+  const kinds = Lc === 'ا' ? KINDS.filter(k => k[0] === 'maddA') : KINDS;
+  const res = {};
+  for (const [key, , , mk] of kinds) {
+    const re = new RegExp(mk(L)); let best = null;
+    for (const s of ORDER) {
+      for (let a = 1; a <= S[s - 1][3]; a++) {
+        const g = vIndex[s + ':' + a]; const ws = V[g][2].split(' ');
+        for (let k = 0; k < ws.length; k++) {
+          const w = ws[k].replace(/[\u06D6-\u06DC\u06DE\u06E9]/g, '');
+          const m = w.match(re); if (!m) continue;
+          const len = baseLen(w);
+          if (!best || len < best.len) best = { g, w: k + 1, t: w, i: m.index, l: m[0].length, len };
+        }
       }
+      if (best && best.len <= 3) break;
     }
+    if (best) res[key] = best;
   }
-  return exCache[L] = found;
+  return exCache[Lc] = res;
 }
+const markWordHTML = ex => {
+  // نلوّن الحرف المقصود (مع حركته) جوّا الكلمة
+  const t = ex.t; let i = ex.i, l = ex.l;
+  return `${t.slice(0, i)}<mark>${t.slice(i, i + l)}</mark>${t.slice(i + l)}`;
+};
 let curLetter = 2;
 function renderLetters() {
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-  const [L, name, mk, base] = LET[curLetter]; const B = base || L;
+  const [L, name, mk] = LET[curLetter];
   const joins = !NOJOIN.includes(L);
   const forms = L === 'ء' ? ['ء', 'أ', 'ؤ', 'ئ'] : joins ? [L, L + 'ـ', 'ـ' + L + 'ـ', 'ـ' + L] : [L, 'ـ' + L];
-  const hk = L === 'ا'
-    ? [['بَا', 'مدّ بالألف'], ['قَا', 'مدّ بعد مُفخَّم'], ['نَا', 'مدّ'], ['آ', 'ألف ممدودة']]
-    : [[B + 'َ', 'فتحة'], [B + 'ِ', 'كسرة'], [B + 'ُ', 'ضمة'], ['أَ' + B + 'ْ', 'سكون'], [B + 'ً', 'تنوين فتح'], [B + 'ٍ', 'تنوين كسر'], [B + 'ٌ', 'تنوين ضم'], [B + 'َا', 'مدّ بالألف'], [B + 'ِي', 'مدّ بالياء'], [B + 'ُو', 'مدّ بالواو'], [B + 'َّ', 'شدّة']];
-  const ex = examples(L);
-  const exHTML = [['start', 'في أول الكلمة'], ['mid', 'في وسط الكلمة'], ['end', 'في آخر الكلمة']].filter(([k]) => ex[k]).map(([k, lbl]) => `<button class="exw" data-s="${ex[k].s}" data-a="${ex[k].a}" data-w="${ex[k].w}"><b>${ex[k].t}</b><span>${lbl} — ${surahName(ex[k].s)} ${ar(ex[k].a)}</span></button>`).join('');
+  const ex = husaryExamples(L);
+  const kinds = KINDS.filter(k => ex[k[0]]);
   $('#v-letters').innerHTML = `
-  <div class="band"><div class="wrap"><h1>تعلّم نطق الحروف</h1><p class="mute">اختر حرفًا لتعرف مخرجه وتسمع نطقه بالحركات، ثم استمع لأمثلة من القرآن بصوت القارئ.</p></div></div>
+  <div class="band"><div class="wrap"><h1>تعلّم نطق الحروف</h1><p class="mute">كل الأصوات هنا بصوت الشيخ محمود خليل الحصري من تلاوته، منقّاة من الضوضاء. اختار حرف، اسمعه بكل حركة، وبعدين قوله انت بالمايك.</p></div></div>
   <div class="wrap" style="margin-top:20px">
     <div class="lgrid" role="list">${LET.map((l, i) => `<button class="lbtn ${i === curLetter ? 'on' : ''}" data-i="${i}" role="listitem" aria-label="${l[1]}">${l[0]}<small>${l[1]}</small></button>`).join('')}</div>
     <div class="card lpanel" style="margin-top:20px" id="lPanel">
       <div>
-        <button class="lbig" id="lSay" aria-label="انطق اسم الحرف">${L}</button>
+        <button class="lbig" id="lSay" aria-label="اسمع الحرف">${L}</button>
         <div class="forms" aria-label="أشكال الحرف">${forms.map(f => `<span>${f}</span>`).join('')}</div>
+        <p class="note" style="text-align:center">أشكال الحرف في أول ووسط وآخر الكلمة</p>
       </div>
       <div>
         <h2>حرف ${name}</h2>
-        <p><b>المخرج:</b> ${mk}</p>
-        <h3 style="margin-top:14px">انطق الحرف بالحركات</h3>
-        <div class="harakat">${hk.map(([t, d]) => `<button class="hk" data-say="${t}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
-        <p class="note">النطق بالحركات صوتٌ آليٌّ من جهازك للتدريب. النطق الصحيح المعتمد هو صوت القارئ في الأمثلة القرآنية بالأسفل.</p>
-        <h3 style="margin-top:14px">أمثلة من القرآن (بصوت القارئ)</h3>
-        <div class="ex">${exHTML || '<p class="mute">—</p>'}</div>
+        <p><b>بيطلع منين (المخرج):</b> ${mk}</p>
+        <div class="row gap" style="margin:8px 0"><label class="row gap"><input type="checkbox" id="lSlow" ${st.lslow !== false ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--gold)"> اسمع ببطء</label></div>
+        <h3 style="margin-top:6px">اسمع الحرف بكل حركة (الحصري)</h3>
+        <div class="harakat">${kinds.map(([k, lbl, tip]) => `<button class="hk" data-k="${k}"><b class="qw">${markWordHTML(ex[k])}</b><span><strong>${lbl}</strong> — ${tip}</span></button>`).join('')}</div>
+        <p class="note">الحرف اللي بنتعلمه ملوّن جوّا الكلمة، والكلمة متقطّعة من تلاوة الشيخ للقرآن. دوس على أي كلمة تسمعها مرتين، وبعدين قولها انت بالمايك.</p>
+        <div id="lRes"></div>
       </div>
     </div>
   </div>`;
   const root = $('#v-letters');
+  const slow = () => $('#lSlow').checked ? 0.75 : 1;
+  $('#lSlow').onchange = e => { st.lslow = e.target.checked; save(); };
+  const playEx = k => {
+    const e = ex[k]; pl.noSave = true;
+    playQueue([{ g: e.g, w: e.w, rep: 2 }], { title: `حرف ${name} — ${KINDS.find(x => x[0] === k)[1]}`, rate: slow(), onEnd: () => { pl.noSave = false; } });
+    const out = $('#lRes');
+    out.innerHTML = `<div class="card lmic"><p>دلوقتي قولها انت: <b class="qw big">${e.t}</b></p><button class="btn gold" id="lMic">🎤 قولها انت</button><div id="lMicRes"></div></div>`;
+    $('#lMic').onclick = () => micWord(e.t, $('#lMicRes'), () => playQueue([{ g: e.g, w: e.w }], { title: 'الحصري ببطء', rate: 0.7 }));
+  };
   root.querySelectorAll('.lbtn').forEach(b => b.onclick = () => { curLetter = +b.dataset.i; renderLetters(); $('#lPanel').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
-  $('#lSay').onclick = () => speak(L === 'ء' ? 'هَمْزَة' : name);
-  root.querySelectorAll('[data-say]').forEach(b => b.onclick = () => speak(b.dataset.say));
-  root.querySelectorAll('.exw').forEach(b => b.onclick = () => playQueue([{ s: +b.dataset.s, a: +b.dataset.a, w: +b.dataset.w }], { title: 'مثال حرف ' + name, rep: 2 }));
+  $('#lSay').onclick = () => playEx(kinds[0][0]);
+  root.querySelectorAll('.hk').forEach(b => b.onclick = () => playEx(b.dataset.k));
 }
 
 /* ---------- ADHKAR ---------- */
@@ -602,20 +814,18 @@ function renderAdhkar() {
 
 /* ---------- settings ---------- */
 function applyFont() { document.documentElement.style.setProperty('--qfont', st.font + 'px'); }
-$('#sReciter').innerHTML = RECITERS.map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
 $('#openSettings').onclick = () => {
-  $('#sReciter').value = st.reciter; $('#sRate').value = String(st.rate); $('#sDir').value = st.dir; $('#sDaily').value = String(st.daily); $('#sFont').value = st.font;
+  $('#sRate').value = String(st.rate); $('#sDir').value = st.dir; $('#sDaily').value = String(st.daily); $('#sFont').value = st.font;
   $('#settings').hidden = false;
 };
 $('#settings').addEventListener('click', e => { if (e.target.id === 'settings' || e.target.closest('[data-close]')) { $('#settings').hidden = true; route(); } });
-$('#sReciter').onchange = e => { st.reciter = e.target.value; save(); };
 $('#sRate').onchange = e => { st.rate = +e.target.value; save(); };
 $('#sDir').onchange = e => { st.dir = e.target.value; hifzPage = null; save(); };
 $('#sDaily').onchange = e => { st.daily = +e.target.value; hifzPage = null; save(); };
 $('#sFont').oninput = e => { st.font = +e.target.value; applyFont(); save(); };
 $('#sReset').onclick = async () => {
   $('#settings').hidden = true;
-  if (await ask('سيُمسح كل تقدّم الحفظ والمراجعات والأذكار على هذا الجهاز. هل أنت متأكد؟')) { const keep = { reciter: st.reciter, rate: st.rate, font: st.font }; st = Object.assign({}, DEF, keep); save(); hifzPage = null; route(); toast('تم مسح التقدّم'); }
+  if (await ask('سيُمسح كل تقدّم الحفظ والمراجعات والأذكار على هذا الجهاز. هل أنت متأكد؟')) { const keep = { rate: st.rate, font: st.font }; st = Object.assign({}, DEF, keep); save(); hifzPage = null; route(); toast('تم مسح التقدّم'); }
 };
 addEventListener('keydown', e => { if (e.key === 'Escape') { $('#settings').hidden = true; $('#confirm').hidden = true; } });
 
@@ -631,5 +841,6 @@ document.addEventListener('touchend', e => {
 }, { passive: true });
 
 applyFont();
+if (!location.hash && st.view && st.view !== 'home') history.replaceState(null, '', '#' + st.view);
 route();
 }
