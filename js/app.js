@@ -398,7 +398,7 @@ function openAyah(g) {
     <div id="aRes"></div>
     <section class="tafs eg">
       <div class="row gap" style="justify-content:space-between"><h3>معناها بالمصري</h3>${eg ? '<button class="btn ghost say" id="aSay">🔊 اسمع الشرح</button>' : ''}</div>
-      ${eg ? `<p class="egt">${esc(eg)}</p>` : `<p>${esc(tf.text)}</p><p class="note">الشرح بالمصري متاح دلوقتي للفاتحة وجزء تبارك وجزء عمّ. هنا التفسير الميسّر بالفصحى.</p>`}
+      ${eg ? `<p class="egt">${esc(eg)}</p>` : `<p>${esc(tf.text)}</p><p class="note">الشرح بالمصري متاح دلوقتي للفاتحة وجزء قد سمع وجزء تبارك وجزء عمّ. هنا التفسير الميسّر بالفصحى.</p>`}
       ${eg && pe ? `<p class="goal">🎯 ${esc(pe[1])}</p>` : ''}
     </section>
     ${eg ? `<details class="tafs"><summary>التفسير بالفصحى (التفسير الميسّر)</summary><p>${esc(tf.text)}</p>${tf.from !== g ? `<p class="note">التفسير ده بيشرح الآيات من ${ar(V[tf.from][1])} لحد ${ar(n)} مع بعض.</p>` : ''}</details>` : (tf.from !== g ? `<p class="note">التفسير ده بيشرح الآيات من ${ar(V[tf.from][1])} لحد ${ar(n)} مع بعض.</p>` : '')}
@@ -434,7 +434,7 @@ function openPage(p) {
   m.querySelector('.sheet').innerHTML = `
     <div class="sheet-h"><h2>تفسير صفحة ${ar(p)} — ${pageTitle(p)}</h2><button class="icon-btn" data-close aria-label="إغلاق">✕</button></div>
     ${pe ? `<section class="tafs eg"><div class="row gap" style="justify-content:space-between"><h3>الصفحة دي بتقول إيه؟</h3><button class="btn ghost say" id="pSay">🔊 اسمع الشرح</button></div><p class="egt">${esc(pe[0])}</p><p class="goal">🎯 ${esc(pe[1])}</p></section>`
-      : `<p class="note">ملخص الصفحة بالمصري متاح دلوقتي للفاتحة وجزء تبارك وجزء عمّ. تحت التفسير الميسّر لكل آية في الصفحة.</p>`}
+      : `<p class="note">ملخص الصفحة بالمصري متاح دلوقتي للفاتحة وجزء قد سمع وجزء تبارك وجزء عمّ. تحت التفسير الميسّر لكل آية في الصفحة.</p>`}
     <section class="tafs"><h3>آية آية</h3><ol class="plist">${list}</ol></section>
     <div class="row gap navx"><button class="btn ghost" id="ppPrev" ${p === 1 ? 'disabled' : ''}>→ الصفحة اللي قبلها</button><button class="btn" id="ppNext" ${p === NP ? 'disabled' : ''}>الصفحة اللي بعدها ←</button></div>`;
   m.hidden = false; m.querySelector('.sheet').scrollTop = 0;
